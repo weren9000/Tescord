@@ -1,0 +1,187 @@
+<div class="scene-toolbar">
+  <label class="view-picker">
+    <span class="sr-only">Вид звонка</span>
+    <select (change)="changeView($any($event.target).value)">
+      <option value="gallery" [selected]="!screen()">Галерея</option>
+      @if (orderedScreens.length) {
+        <option value="screen" [selected]="!!screen()">Экран + камеры</option>
+      }
+    </select>
+  </label>
+  <span class="scene-count" title="Участники звонка"
+    ><app-ui-icon name="groups" />{{ people.length }}</span
+  >
+  @if (hasStage() && stripPeople().length) {
+    <button
+      type="button"
+      class="camera-strip-toggle"
+      [attr.aria-label]="camerasHidden ? 'Показать камеры' : 'Скрыть камеры'"
+      [title]="camerasHidden ? 'Показать камеры' : 'Скрыть камеры'"
+      [attr.aria-pressed]="!camerasHidden"
+      (click)="camerasHidden = !camerasHidden"
+    >
+      <app-ui-icon [name]="camerasHidden ? 'cameraOff' : 'camera'" />
+    </button>
+  }
+  <button
+    type="button"
+    [attr.aria-label]="expanded ? 'Выйти из полноэкранного звонка' : 'Звонок на весь экран'"
+    [title]="expanded ? 'Выйти из полноэкранного звонка' : 'Звонок на весь экран'"
+    [attr.aria-pressed]="expanded"
+    (click)="toggleFullscreen()"
+  >
+    <app-ui-icon [name]="expanded ? 'close' : 'expand'" />
+  </button>
+</div>
+@if (screen() && orderedScreens.length > 1) {
+  <div class="screen-tabs" role="group" aria-label="Демонстрации">
+    @for (s of orderedScreens; track s.id) {
+      <button
+        type="button"
+        [attr.aria-pressed]="s.id === selectedScreen"
+        (click)="selectedScreen = s.id"
+      >
+        <app-ui-icon name="screen" />{{ s.name }}
+      </button>
+    }
+  </div>
+}
+<div
+  #content
+  class="scene-content"
+  [class.with-stage]="hasStage()"
+  [class.with-strip]="showStrip()"
+  [class.narrow]="narrow()"
+  [style.--camera-width]="cameraWidth + '%'"
+>
+  @if (screen(); as s) {
+    <div class="conference-presentation presentation" [attr.data-screen-id]="s.id">
+      <video
+        autoplay
+        playsinline
+        [appMediaStreamSrc]="s.stream"
+        [appMediaStreamMuted]="true"
+      ></video>
+      <span class="tile-name"><app-ui-icon name="screen" />{{ s.name }}</span>
+    </div>
+  } @else if (pinned(); as p) {
+    <div
+      class="conference-presentation pinned-person"
+      [class.speaking]="p.speaking"
+      [attr.data-pinned-id]="p.id"
+    >
+      @if (p.stream) {
+        <video
+          autoplay
+          playsinline
+          [appMediaStreamSrc]="p.stream"
+          [appMediaStreamMuted]="true"
+        ></video>
+      } @else if (p.avatar) {
+        <img class="person-avatar" [src]="p.avatar" [alt]="p.name" />
+      } @else {
+        <span class="initials">{{ initials(p.name) }}</span>
+      }
+      <button
+        type="button"
+        class="unpin"
+        aria-label="Открепить участника"
+        title="Открепить участника"
+        (click)="pin(p.id)"
+      >
+        <app-ui-icon name="close" />
+      </button>
+      <span class="tile-name">{{ p.name }} · Закреплён</span>
+    </div>
+  }
+  @if (showStrip() && !narrow()) {
+    <div
+      class="scene-divider"
+      role="separator"
+      tabindex="0"
+      aria-label="Ширина полосы камер"
+      aria-orientation="vertical"
+      aria-valuemin="20"
+      aria-valuemax="45"
+      [attr.aria-valuenow]="cameraWidth | number: '1.0-0'"
+      (pointerdown)="resizeStart($event)"
+      (pointermove)="resizeMove($event)"
+      (pointerup)="resizeEnd($event)"
+      (pointercancel)="resizeEnd($event)"
+      (keydown)="resizeKey($event)"
+    ></div>
+  }
+  @if (!hasStage() || showStrip()) {
+    <div
+      class="people-grid conference-grid"
+      [style.--columns]="grid().columns"
+      [style.--rows]="grid().rows"
+    >
+      @for (p of visiblePeople(); track p.id) {
+        <div
+          class="participant-tile conference-tile"
+          [class.speaking]="p.speaking && !p.muted"
+          [attr.data-person-id]="p.id"
+        >
+          @if (p.stream) {
+            <video
+              autoplay
+              playsinline
+              [appMediaStreamSrc]="p.stream"
+              [appMediaStreamMuted]="true"
+            ></video>
+          } @else if (p.avatar) {
+            <img class="person-avatar" [src]="p.avatar" [alt]="p.name" />
+          } @else {
+            <span class="initials">{{ initials(p.name) }}</span>
+          }
+          @if (!screen()) {
+            <button
+              type="button"
+              class="pin"
+              [attr.aria-label]="'Закрепить: ' + p.name"
+              title="Закрепить у себя"
+              (click)="pin(p.id)"
+            >
+              <app-ui-icon name="expand" />
+            </button>
+          }
+          <span class="tile-name" [title]="p.name">
+            @if (p.locallyMuted) {
+              <app-ui-icon name="soundOff" />
+            }
+            <span>{{ p.name }}{{ p.self ? ' · Вы' : '' }}</span>
+            @if (p.muted) {
+              <app-ui-icon name="micOff" />
+            }
+          </span>
+        </div>
+      } @empty {
+        <p class="empty">Ожидаем участников…</p>
+      }
+    </div>
+  }
+</div>
+<nav
+  class="pages"
+  aria-label="Страницы участников"
+  [class.pages-hidden]="pages() <= 1 || (hasStage() && !showStrip())"
+>
+  <button
+    type="button"
+    aria-label="Предыдущие участники"
+    [disabled]="currentPage() === 0"
+    (click)="turnPage(-1)"
+  >
+    <app-ui-icon name="back" />
+  </button>
+  <span aria-live="polite">{{ currentPage() + 1 }} / {{ pages() }}</span>
+  <button
+    type="button"
+    aria-label="Следующие участники"
+    [disabled]="currentPage() + 1 >= pages()"
+    (click)="turnPage(1)"
+  >
+    <app-ui-icon name="forward" />
+  </button>
+</nav>

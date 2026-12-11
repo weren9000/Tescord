@@ -123,116 +123,12 @@
       }
     </div>
     <div class="conference" [class.has-panel]="!!panel()">
-      <section
+      <app-conference-stage
         class="stage"
-        [class.presenting]="!!presentation()"
-        [class.has-cameras]="!!presentation() && !!stagePeople().length && !camerasHidden()"
-        aria-label="Конференция"
-      >
-        @if (presentation(); as v) {
-          <div class="presentation">
-            @if (stagePeople().length) {
-              <button
-                class="icon-button camera-strip-toggle"
-                [attr.aria-label]="camerasHidden() ? 'Показать камеры' : 'Скрыть камеры'"
-                [attr.title]="camerasHidden() ? 'Показать камеры' : 'Скрыть камеры'"
-                [attr.aria-expanded]="!camerasHidden()"
-                aria-controls="room-people"
-                (click)="camerasHidden.set(!camerasHidden())"
-              >
-                <app-ui-icon [name]="camerasHidden() ? 'cameraOff' : 'camera'" />
-              </button>
-            }
-            @if (screens().length > 1) {
-              <div class="screen-tabs">
-                @for (screen of screens(); track screen.id) {
-                  <button
-                    [attr.aria-pressed]="screen.id === v.id"
-                    (click)="selectedScreen.set(screen.id)"
-                  >
-                    {{ screen.name }}
-                  </button>
-                }
-              </div>
-            }
-            <video [meetingTrack]="v.track" autoplay playsinline muted></video
-            ><span class="tile-name"><app-ui-icon name="screen" />{{ v.name }}</span>
-          </div>
-        }
-        @if (visiblePeople().length && (!presentation() || !camerasHidden())) {
-          <div
-            id="room-people"
-            class="people-grid"
-            [class.single]="visiblePeople().length === 1"
-            [class.pair]="visiblePeople().length === 2"
-            [style.--mobile-rows]="
-              visiblePeople().length > 8
-                ? 5
-                : visiblePeople().length > 6
-                  ? 4
-                  : visiblePeople().length > 4
-                    ? 3
-                    : visiblePeople().length > 2
-                      ? 2
-                      : 1
-            "
-            [style.--columns]="visiblePeople().length > 4 ? 3 : 2"
-            [style.--rows]="
-              visiblePeople().length === 1
-                ? 1
-                : visiblePeople().length > 6
-                  ? 3
-                  : visiblePeople().length > 2
-                    ? 2
-                    : 1
-            "
-          >
-            @for (p of visiblePeople(); track p.id) {
-              <div
-                class="participant-tile"
-                [class.speaking]="speakers().includes(p.id) && !personMuted(p)"
-              >
-                @if (cameraFor(p.id); as camera) {
-                  <video [meetingTrack]="camera.track" autoplay playsinline muted></video>
-                } @else if (avatarUrl(p.user_id, p.avatar_updated_at); as avatar) {
-                  <img class="tile-profile-avatar" [src]="avatar" [alt]="p.name" />
-                } @else {
-                  <div class="tile-avatar" aria-hidden="true">{{ initials(p.name) }}</div>
-                }
-                <span class="tile-name">
-                  @if (personalVolume[p.id] === 0) {
-                    <app-ui-icon name="soundOff" />
-                  }
-                  {{ p.name }}{{ p.id === ticket()?.participant_id ? ' · Вы' : '' }}
-                  @if (personMuted(p)) {
-                    <app-ui-icon name="micOff" />
-                  }
-                </span>
-              </div>
-            }
-          </div>
-          @if (!presentation() && stagePeople().length > 9) {
-            <nav class="pages" aria-label="Страницы участников">
-              <button
-                class="icon-button"
-                aria-label="Предыдущие участники"
-                [disabled]="currentPage() === 0"
-                (click)="page = currentPage() - 1"
-              >
-                <app-ui-icon name="back" /></button
-              ><span>{{ currentPage() + 1 }}</span
-              ><button
-                class="icon-button"
-                aria-label="Следующие участники"
-                [disabled]="(currentPage() + 1) * 9 >= stagePeople().length"
-                (click)="page = currentPage() + 1"
-              >
-                <app-ui-icon name="forward" />
-              </button>
-            </nav>
-          }
-        }
-      </section>
+        [sessionKey]="ticket()?.session_id || ''"
+        [participants]="conferencePeople()"
+        [screens]="conferencePresentations()"
+      />
       @if (panel()) {
         <aside
           class="side-panel"

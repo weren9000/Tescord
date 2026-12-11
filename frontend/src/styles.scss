@@ -128,3 +128,17 @@ body {
   outline: 2px solid var(--palette-primary);
   outline-offset: 3px;
 }
+
+/* Keep the stage, participant panel and call controls in one fullscreen surface. */
+.conference-immersive {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 10000 !important;
+  width: 100vw !important;
+  height: 100dvh !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  background: var(--palette-canvas);
+}

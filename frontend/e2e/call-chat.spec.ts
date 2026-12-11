@@ -1,4 +1,9 @@
 import { expect, test } from '@playwright/test';
+test.afterEach(async ({ page }, info) => {
+  if (info.status !== info.expectedStatus) {
+    await page.screenshot({ path: info.outputPath('failure.png') });
+  }
+});
 
 for (const kind of ['direct', 'group', 'platform'] as const) {
   test(`${kind}: call chat stays beside the stage and preserves the composer`, async ({
@@ -40,6 +45,12 @@ for (const kind of ['direct', 'group', 'platform'] as const) {
         { id: 'self', user_id: 'self', nick: 'Вы', is_self: true, muted: false },
         { id: 'peer', user_id: 'peer', nick: 'Александр', is_self: false, muted: false },
       ];
+      a.conferenceScreens = () => {
+        const s = a.activeCallVoiceVideoScene();
+        return s?.stageTile
+          ? [s.stageTile, ...s.secondaryTiles.filter((t: any) => t.source === 'screen-share')]
+          : [];
+      };
       a.voiceRoom.state.set('connected');
       a.directCall.peer.set({ user_id: 'peer', nick: 'Александр', avatar_updated_at: null });
       a.directCall.state.set('connected');
@@ -222,6 +233,11 @@ for (const kind of ['direct', 'group', 'platform'] as const) {
         ),
       ).toBe(true);
       await page.screenshot({ path: testInfo.outputPath(`${kind}-screen-chat.png`) });
+      await page.getByRole('button', { name: 'Звонок на весь экран', exact: true }).click();
+      await expect(page.locator('.conference-immersive .conversation-stream')).toBeVisible();
+      await expect(video).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(page.locator('.conference-immersive')).toHaveCount(0);
       await page.evaluate(() => {
         (window as any).fixtureMedia.getTracks().forEach((track: MediaStreamTrack) => track.stop());
         (window as any).fixture.activeCallVoiceVideoScene = () => null;

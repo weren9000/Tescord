@@ -1,6 +1,8 @@
 import { Directive, ElementRef, Input, OnChanges, OnDestroy, inject } from '@angular/core';
 
 import { prepareInlineMediaElement } from './media-device.utils';
+import { livekitTrackForStream } from './livekit-media-stream';
+import type { Track } from 'livekit-client';
 
 @Directive({
   selector: 'video[appMediaStreamSrc], audio[appMediaStreamSrc]',
@@ -8,6 +10,7 @@ import { prepareInlineMediaElement } from './media-device.utils';
 })
 export class MediaStreamSrcDirective implements OnChanges, OnDestroy {
   private readonly elementRef = inject(ElementRef<HTMLMediaElement>);
+  private attachedTrack?: Track;
 
   @Input({ alias: 'appMediaStreamSrc' }) stream: MediaStream | null = null;
   @Input() appMediaStreamMuted = false;
@@ -15,7 +18,13 @@ export class MediaStreamSrcDirective implements OnChanges, OnDestroy {
   ngOnChanges(): void {
     const element = this.elementRef.nativeElement;
     prepareInlineMediaElement(element);
-    if (element.srcObject !== this.stream) {
+    const track = livekitTrackForStream(this.stream);
+    if (track !== this.attachedTrack) {
+      this.attachedTrack?.detach(element);
+      this.attachedTrack = track;
+      track?.attach(element);
+    }
+    if (!track && element.srcObject !== this.stream) {
       element.srcObject = this.stream;
     }
 
@@ -29,6 +38,7 @@ export class MediaStreamSrcDirective implements OnChanges, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.attachedTrack?.detach(this.elementRef.nativeElement);
     this.elementRef.nativeElement.srcObject = null;
   }
 }

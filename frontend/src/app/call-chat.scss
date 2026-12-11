@@ -71,6 +71,12 @@
   .messenger-shell .messenger-layout.messenger-layout--call-chat:not(.messenger-layout--admin) {
     grid-template-columns: 92px minmax(0, 1fr);
 
+    // Platform navigation can retain its collapsed-column definition. The call
+    // must span all of those tracks after its navigation panels are hidden.
+    > .messenger-workspace {
+      grid-column: 2 / -1;
+    }
+
     > app-platform-list,
     > .conversation-sidebar,
     > .platform-navigation-collapse {
@@ -79,6 +85,10 @@
 
     &.platform-navigation-hidden {
       grid-template-columns: minmax(0, 1fr);
+
+      > .messenger-workspace {
+        grid-column: 1 / -1;
+      }
     }
   }
 }

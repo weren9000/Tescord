@@ -20,6 +20,63 @@
   background: var(--room-bg);
 }
 
+// Let the shared stage use the selected light palette instead of inheriting
+// the room's default dark enamel variables.
+:host-context([data-ui-style='enamel'][data-ui-scheme='light']) {
+  --palette-canvas: inherit;
+  --palette-surface: inherit;
+  --palette-panel: inherit;
+  --palette-raised: inherit;
+  --palette-border: inherit;
+  --palette-hover: inherit;
+  --palette-selected: inherit;
+  --palette-primary: inherit;
+  --palette-primary-text: inherit;
+  --palette-text: inherit;
+  --palette-muted: inherit;
+  --rgb-text: inherit;
+  --room-bg: var(--palette-canvas);
+  --room-tile: var(--palette-raised);
+  --room-border: var(--palette-border);
+  --room-muted: var(--palette-muted);
+  --room-accent: var(--palette-primary);
+
+  .meeting-page.meeting-page.meeting-page {
+    background: var(--palette-canvas);
+
+    .meeting-head,
+    .meeting-toolbar,
+    .side-panel,
+    .welcome,
+    .composer {
+      background: var(--palette-surface);
+      color: var(--palette-text);
+      box-shadow: none;
+    }
+    .meeting-toolbar .icon-button,
+    .meeting-toolbar .invite-button,
+    .composer textarea,
+    .composer .primary {
+      background: var(--palette-raised);
+      color: var(--palette-text);
+      border-color: var(--palette-border);
+      box-shadow: none;
+    }
+    .meeting-toolbar .icon-button[aria-pressed='true'],
+    .meeting-toolbar .icon-button[aria-expanded='true'] {
+      background: var(--palette-selected);
+      color: var(--palette-primary-text);
+    }
+    .meeting-toolbar .danger {
+      background: var(--palette-danger-surface);
+      color: var(--palette-danger-text);
+    }
+    :focus-visible {
+      outline-color: var(--palette-primary);
+    }
+  }
+}
+
 :host .meeting-page.meeting-page.meeting-page {
   background: radial-gradient(ellipse at 15% 0, #3a22434d, transparent 55%), var(--room-bg);
 

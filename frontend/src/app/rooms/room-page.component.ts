@@ -1,9 +1,13 @@
 import {
+  ConferenceStageComponent,
+  ConferencePerson,
+  ConferenceScreen,
+} from '../shared/conference-stage.component';
+import { mediaStreamForTrack } from '../shared/livekit-media-stream';
+import {
   Component,
   ChangeDetectorRef,
-  Directive,
   ElementRef,
-  Input,
   OnDestroy,
   OnInit,
   ViewChild,
@@ -79,21 +83,6 @@ interface Video {
   screen: boolean;
 }
 
-@Directive({ selector: 'video[meetingTrack]', standalone: true })
-export class MeetingTrackDirective implements OnDestroy {
-  private readonly element = inject(ElementRef<HTMLVideoElement>);
-  private track: Track | null = null;
-  @Input() set meetingTrack(track: Track) {
-    if (this.track === track) return;
-    this.track?.detach(this.element.nativeElement);
-    this.track = track;
-    track.attach(this.element.nativeElement);
-  }
-  ngOnDestroy() {
-    this.track?.detach(this.element.nativeElement);
-  }
-}
-
 @Component({
   selector: 'app-root',
   host: { class: 'kva-app' },
@@ -101,7 +90,7 @@ export class MeetingTrackDirective implements OnDestroy {
   imports: [
     CommonModule,
     FormsModule,
-    MeetingTrackDirective,
+    ConferenceStageComponent,
     ThemeControllerComponent,
     AndroidCallOutputComponent,
     TextFileViewerComponent,
@@ -151,8 +140,6 @@ export class RoomPageComponent implements OnInit, OnDestroy {
   readonly unread = signal(0);
   readonly copied = signal(false);
   readonly microphoneStates = signal<Record<string, boolean>>({});
-  readonly selectedScreen = signal<string | null>(null);
-  readonly camerasHidden = signal(false);
   readonly viewportHeight = signal(window.visualViewport?.height || window.innerHeight);
   private readonly resizeViewport = () =>
     this.viewportHeight.set(window.visualViewport?.height || window.innerHeight);
@@ -166,7 +153,6 @@ export class RoomPageComponent implements OnInit, OnDestroy {
   editing: Message | null = null;
   private editDraft: { text: string; reply: Message | null; uploads: Attachment[] } | null = null;
   uploads: Attachment[] = [];
-  page = 0;
   private readonly restoreVolume: Partial<Record<string, number>> = {};
   readonly personalVolume: Partial<Record<string, number>> = {};
   readonly emojis = ['👍', '❤️', '😂', '🎉', '👀', '😢'];
@@ -325,7 +311,6 @@ export class RoomPageComponent implements OnInit, OnDestroy {
     this.panel.set(null);
     this.unread.set(0);
     this.messagesLoaded = false;
-    this.page = 0;
     try {
       sessionStorage.removeItem(this.storageKey);
     } catch {}
@@ -619,31 +604,35 @@ export class RoomPageComponent implements OnInit, OnDestroy {
           });
       });
     }
-    if (!this.screens().length && videos.some((v) => v.screen)) this.camerasHidden.set(false);
     this.videos.set(videos.sort((a, b) => Number(b.screen) - Number(a.screen)));
     this.microphoneStates.set(microphones);
   }
-  stagePeople() {
-    const people = this.state()?.participants || [];
-    return this.presentation() ? people.filter((p) => !!this.cameraFor(p.id)) : people;
+  conferencePeople(): ConferencePerson[] {
+    return (this.state()?.participants || []).map((p) => {
+      const camera = this.videos().find((v) => v.participant === p.id && !v.screen);
+      return {
+        id: p.user_id || p.id,
+        name: p.name,
+        avatar: this.avatarUrl(p.user_id, p.avatar_updated_at),
+        stream: camera ? mediaStreamForTrack(camera.track) : null,
+        speaking: this.speakers().includes(p.id),
+        muted: this.personMuted(p),
+        self: p.id === this.ticket()?.participant_id,
+        locallyMuted: this.personalVolume[p.id] === 0,
+      };
+    });
   }
-  visiblePeople() {
-    const people = this.stagePeople();
-    if (this.presentation()) return people;
-    const last = Math.max(0, Math.ceil(people.length / 9) - 1);
-    return people.slice(Math.min(this.page, last) * 9, (Math.min(this.page, last) + 1) * 9);
-  }
-  currentPage() {
-    return Math.min(this.page, Math.max(0, Math.ceil((this.stagePeople().length || 1) / 9) - 1));
-  }
-  cameraFor(id: string) {
-    return this.videos().find((v) => v.participant === id && !v.screen);
+  conferencePresentations(): ConferenceScreen[] {
+    return this.screens().map((v) => ({
+      id:
+        (this.state()?.participants.find((p) => p.id === v.participant)?.user_id || v.participant) +
+        ':screen',
+      name: v.name,
+      stream: mediaStreamForTrack(v.track),
+    }));
   }
   screens() {
     return this.videos().filter((v) => v.screen);
-  }
-  presentation() {
-    return this.screens().find((v) => v.id === this.selectedScreen()) || this.screens()[0];
   }
   initials(name: string) {
     return name

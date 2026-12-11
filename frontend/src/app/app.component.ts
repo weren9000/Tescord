@@ -1,3 +1,8 @@
+import {
+  ConferenceStageComponent,
+  ConferencePerson,
+  ConferenceScreen,
+} from './shared/conference-stage.component';
 import { DialogSurfaceDirective } from './shared/dialog-surface.directive';
 import { MessageTextPresenter } from './core/services/message-text.presenter';
 import { MessageEditState, MessageEditSession } from './core/services/message-edit-state';
@@ -711,6 +716,7 @@ const DEFAULT_SERVER_ICON_ASSET_BY_NAME: Record<string, string> = {
     CommonModule,
     FormsModule,
     MediaStreamSrcDirective,
+    ConferenceStageComponent,
     SectionNavigationComponent,
     UiIconComponent,
     CallEncryptionComponent,
@@ -3057,6 +3063,25 @@ export class AppComponent {
       ],
     };
   });
+  conferencePeople(): ConferencePerson[] {
+    return this.activeCallVoiceParticipants().map((p) => ({
+      id: p.user_id,
+      name: this.displayNick(p.nick),
+      avatar: this.userAvatarUrl(p.user_id, p.avatar_updated_at),
+      stream: this.conferenceCamera(p.user_id)?.stream ?? null,
+      speaking: p.speaking,
+      muted: p.muted || p.owner_muted,
+      self: p.is_self,
+      locallyMuted: !p.is_self && this.groupVoiceParticipantVolume(p) === 0,
+    }));
+  }
+  conferencePresentations(): ConferenceScreen[] {
+    return this.conferenceScreens().map((s) => ({
+      id: s.userId + ':screen',
+      name: this.displayNick(s.nick),
+      stream: s.stream,
+    }));
+  }
   readonly conferenceScreenId = signal<string | null>(null);
   readonly conferenceScreens = computed(() => {
     const scene = this.activeCallVoiceVideoScene();
@@ -6967,21 +6992,7 @@ export class AppComponent {
       })
       .filter((tile): tile is VoiceVideoTile => tile !== null);
 
-    return tiles.sort((left, right) => {
-      if (left.isSelf !== right.isSelf) {
-        return left.isSelf ? 1 : -1;
-      }
-
-      if (left.source !== right.source) {
-        return left.source === 'screen-share' ? -1 : 1;
-      }
-
-      if (left.speaking !== right.speaking) {
-        return left.speaking ? -1 : 1;
-      }
-
-      return this.displayNick(left.nick).localeCompare(this.displayNick(right.nick), 'ru');
-    });
+    return tiles;
   }
 
   private voiceVideoStreamForParticipant(

@@ -1,3 +1,4 @@
+import { mediaStreamForTrack } from '../../shared/livekit-media-stream';
 import { observeCall } from './call-telemetry';
 import { ParticipantAudioOutput } from '../../shared/participant-audio-output';
 import { authenticatedWebSocket } from './authenticated-websocket';
@@ -551,6 +552,7 @@ export class VoiceRoomService {
       const localVideoTrack = new this.sdk.LocalVideoTrack(track, undefined, true);
       await this.room.localParticipant.publishTrack(localVideoTrack, {
         source: this.sdk.Track.Source.Camera,
+        simulcast: true,
       });
 
       track.onended = () => {
@@ -901,7 +903,7 @@ export class VoiceRoomService {
     }
     const room = new this.sdk.Room({
       ...encryption?.options,
-      adaptiveStream: false,
+      adaptiveStream: { pixelDensity: 1, pauseVideoInBackground: true },
       dynacast: true,
       disconnectOnPageLeave: false,
       stopLocalTrackOnUnpublish: false,
@@ -1018,6 +1020,12 @@ export class VoiceRoomService {
     this.attachRoomEvent(room, 'trackUnsubscribed', (track, publication, participant) => {
       this.handleTrackUnsubscribed(track, publication.source, participant.identity);
     });
+    for (const event of ['trackMuted', 'trackUnmuted'] as const) {
+      this.attachRoomEvent(room, event, () => {
+        this.syncRemoteVideoParticipantMappings();
+        this.syncRemoteScreenShareParticipantMappings();
+      });
+    }
     this.attachRoomEvent(room, 'participantDisconnected', (participant) => {
       this.clearRemoteMediaForUser(participant.identity);
       this.activeSpeakerUserIds.delete(participant.identity);
@@ -1611,7 +1619,7 @@ export class VoiceRoomService {
         : this.remoteVideoStreamsByUserId;
 
     trackMap.set(userId, track);
-    streamMap.set(userId, new MediaStream([track.mediaStreamTrack]));
+    streamMap.set(userId, mediaStreamForTrack(track));
     this.syncRemoteVisualParticipantMappings(source);
 
     track.mediaStreamTrack.onended = () => {
@@ -1620,19 +1628,8 @@ export class VoiceRoomService {
       }
     };
 
-    track.mediaStreamTrack.onmute = () => {
-      if (trackMap.get(userId)?.sid === track.sid) {
-        streamMap.delete(userId);
-        this.syncRemoteVisualParticipantMappings(source);
-      }
-    };
-
-    track.mediaStreamTrack.onunmute = () => {
-      if (trackMap.get(userId)?.sid === track.sid && track.mediaStreamTrack.readyState === 'live') {
-        streamMap.set(userId, new MediaStream([track.mediaStreamTrack]));
-        this.syncRemoteVisualParticipantMappings(source);
-      }
-    };
+    // Network mute can mean adaptive video was paused. Keep the stream and slot;
+    // only publication mute/unpublish indicates that the camera was disabled.
   }
 
   private syncRemoteVideoParticipantMappings(): void {
@@ -1652,7 +1649,9 @@ export class VoiceRoomService {
 
     for (const [participantId, userId] of this.participantUserIds.entries()) {
       const stream = streamMap.get(userId);
-      if (stream) {
+      const tracks =
+        source === 'screen-share' ? this.remoteScreenShareTracks : this.remoteVideoTracks;
+      if (stream && !tracks.get(userId)?.isMuted) {
         nextStreams[participantId] = stream;
       }
     }

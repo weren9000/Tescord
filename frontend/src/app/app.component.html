@@ -354,98 +354,12 @@
                   <p class="call-window__notice" role="status">{{ notice }}</p>
                 }
               </div>
-              <div
+              <app-conference-stage
                 class="conference-stage"
-                [class.conference-stage--presentation]="!!activeCallVoiceVideoScene()?.stageTile"
-              >
-                @if (activeCallVoiceVideoScene()?.stageTile; as tile) {
-                  @if (conferenceScreens().length > 1) {
-                    <div class="conference-screen-tabs" role="group" aria-label="Демонстрации">
-                      @for (screen of conferenceScreens(); track screen.id) {
-                        <button
-                          type="button"
-                          [attr.aria-pressed]="screen.id === tile.id"
-                          (click)="conferenceScreenId.set(screen.id)"
-                        >
-                          <app-ui-icon name="screen" />{{ displayNick(screen.nick) }}
-                        </button>
-                      }
-                    </div>
-                  }
-                  <div
-                    class="conference-presentation"
-                    (dblclick)="openVoiceTileFullscreenMedia(tile, $event)"
-                  >
-                    <video
-                      autoplay
-                      playsinline
-                      [appMediaStreamSrc]="tile.stream"
-                      [appMediaStreamMuted]="tile.isSelf"
-                    ></video>
-                    <span class="conference-name">Экран · {{ displayNick(tile.nick) }}</span>
-                    <button
-                      class="call-control-button conference-fullscreen"
-                      type="button"
-                      aria-label="На весь экран"
-                      title="На весь экран"
-                      (click)="openVoiceTileFullscreenMedia(tile, $event)"
-                    >
-                      <app-ui-icon name="expand" />
-                    </button>
-                  </div>
-                }
-                <div
-                  class="conference-grid"
-                  [class.conference-grid--single]="activeCallVoiceParticipants().length === 1"
-                  [class.conference-grid--pair]="activeCallVoiceParticipants().length === 2"
-                  [style.--conference-columns]="activeCallVoiceParticipants().length > 4 ? 3 : 2"
-                >
-                  @for (participant of activeCallVoiceParticipants(); track participant.id) {
-                    <div
-                      class="conference-tile"
-                      [class.conference-tile--speaking]="
-                        participant.speaking && !participant.muted && !participant.owner_muted
-                      "
-                    >
-                      @if (conferenceCamera(participant.user_id); as camera) {
-                        <video
-                          autoplay
-                          playsinline
-                          [appMediaStreamSrc]="camera.stream"
-                          [appMediaStreamMuted]="camera.isSelf"
-                        ></video>
-                      } @else {
-                        @if (
-                          userAvatarUrl(participant.user_id, participant.avatar_updated_at);
-                          as avatar
-                        ) {
-                          <img
-                            [appUserCard]="participant.user_id"
-                            class="conference-avatar"
-                            [src]="avatar"
-                            [alt]="displayNick(participant.nick)"
-                          />
-                        } @else {
-                          <span class="conference-initials">{{
-                            displayNickInitials(participant.nick)
-                          }}</span>
-                        }
-                      }
-                      <span class="conference-name">
-                        @if (
-                          !participant.is_self && groupVoiceParticipantVolume(participant) === 0
-                        ) {
-                          <app-ui-icon name="soundOff" aria-label="Заглушён для вас" />
-                        }
-                        {{ displayNick(participant.nick) }}
-                        @if (participant.muted || participant.owner_muted) {
-                          <app-ui-icon name="micOff" />
-                        }
-                      </span>
-                    </div>
-                  }
-                </div>
-              </div>
+                [sessionKey]="call.id"
+                [participants]="conferencePeople()"
+                [screens]="conferencePresentations()"
+              />
               <aside class="call-window__roster" [hidden]="!conferenceRosterOpen()">
                 <div class="call-window__roster-head">
                   <strong>Участники</strong>

@@ -16,6 +16,7 @@ from livekit import api
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--server', required=True, type=Path)
+parser.add_argument('--video', action='store_true', help='Exercise 30 cameras, screen sharing and adaptive video alongside audio')
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 stage = root / '.local' / ('voice-media-' + str(time.time_ns()))
@@ -43,7 +44,8 @@ with (stage / 'server.log').open('w') as log:
         plan.write_text(json.dumps(dict(url='ws://127.0.0.1:27880', tokens=tokens)))
         result = stage / 'result.json'
         env = dict(os.environ, VOICE_TEST_CONFIG=str(plan), VOICE_TEST_RESULT=str(result))
-        subprocess.run(['node', str(root / 'scripts/voice-browser-load.cjs')], cwd=root, env=env, timeout=180, check=True)
+        runner = 'conference-media-load.cjs' if args.video else 'voice-browser-load.cjs'
+        subprocess.run(['node', str(root / 'scripts' / runner)], cwd=root, env=env, timeout=360, check=True)
         print('Verified media report:', result)
     finally:
         server.terminate()
