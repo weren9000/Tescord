@@ -15,6 +15,8 @@ import { UiIconComponent } from '../workspace/ui-icon.component';
 import { DecimalPipe } from '@angular/common';
 import { MediaStreamSrcDirective } from './media-stream-src.directive';
 import { ConferenceOrder, conferenceCapacity, conferenceGrid } from './conference-layout';
+import { CallReaction } from './call-reactions';
+import { CallReactionOverlayComponent } from './call-reaction-overlay.component';
 
 export interface ConferencePerson {
   id: string;
@@ -36,7 +38,7 @@ export interface ConferenceScreen {
 @Component({
   selector: 'app-conference-stage',
   standalone: true,
-  imports: [UiIconComponent, MediaStreamSrcDirective, DecimalPipe],
+  imports: [UiIconComponent, MediaStreamSrcDirective, DecimalPipe, CallReactionOverlayComponent],
   templateUrl: './conference-stage.component.html',
   styleUrl: './conference-stage.component.scss',
 })
@@ -44,6 +46,8 @@ export class ConferenceStageComponent implements OnChanges, AfterViewInit, OnDes
   @Input() sessionKey = '';
   @Input() participants: ConferencePerson[] = [];
   @Input() screens: ConferenceScreen[] = [];
+  @Input() reactions: readonly CallReaction[] = [];
+  @Input() animateReactions = true;
   @ViewChild('content', { static: true }) content!: ElementRef<HTMLElement>;
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly changeDetector = inject(ChangeDetectorRef);
@@ -191,6 +195,15 @@ export class ConferenceStageComponent implements OnChanges, AfterViewInit, OnDes
     if (this.hasStage() && !this.showStrip()) return [];
     const start = this.currentPage() * this.capacity();
     return this.pagePeople().slice(start, start + this.capacity());
+  }
+  reactionsFor(id: string): CallReaction[] {
+    return this.reactions.filter((event) => event.participant_id === id);
+  }
+  outsideReactions(): CallReaction[] {
+    const visible = new Set(this.visiblePeople().map((person) => person.id));
+    const pinned = this.pinned();
+    if (pinned) visible.add(pinned.id);
+    return this.reactions.filter((event) => !visible.has(event.participant_id));
   }
   grid(): { columns: number; rows: number } {
     const size = this.gridSize();

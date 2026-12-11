@@ -92,6 +92,11 @@
         <app-ui-icon name="close" />
       </button>
       <span class="tile-name">{{ p.name }} · Закреплён</span>
+      <app-call-reaction-overlay
+        [events]="reactionsFor(p.id)"
+        [animated]="animateReactions"
+        [names]="false"
+      />
     </div>
   }
   @if (showStrip() && !narrow()) {
@@ -155,12 +160,18 @@
               <app-ui-icon name="micOff" />
             }
           </span>
+          <app-call-reaction-overlay
+            [events]="reactionsFor(p.id)"
+            [animated]="animateReactions"
+            [names]="false"
+          />
         </div>
       } @empty {
         <p class="empty">Ожидаем участников…</p>
       }
     </div>
   }
+  <app-call-reaction-overlay [events]="outsideReactions()" [animated]="animateReactions" />
 </div>
 <nav
   class="pages"

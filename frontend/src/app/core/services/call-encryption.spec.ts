@@ -8,6 +8,46 @@ describe('automatic call key exchange', () => {
     identity: 'owner',
   };
 
+  it('retries temporary admission failure when uploading initial call keys', async () => {
+    const fetch = spyOn(window, 'fetch').and.returnValues(
+      Promise.resolve(new Response('{}', { status: 429 })),
+      Promise.resolve(new Response('{"ready":true}', { status: 200 })),
+    );
+    const session = new CallEncryption(grant, jasmine.createSpy('fail'));
+    const body = { device_keys: {} };
+    expect(await session['request']('/devices/test/keys', body, 'PUT')).toEqual({ ready: true });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch.calls.argsFor(1)[1]?.body).toBe(JSON.stringify(body));
+  });
+
+  it('bounds startup retries and never retries a revoked authorization', async () => {
+    const fetch = spyOn(window, 'fetch').and.callFake(
+      async () => new Response('{}', { status: 503 }),
+    );
+    const session = new CallEncryption(grant, jasmine.createSpy('fail'));
+    await expectAsync(session['request']('/devices/test/keys', {})).toBeRejected();
+    expect(fetch).toHaveBeenCalledTimes(3);
+    fetch.calls.reset();
+    fetch.and.callFake(async () => new Response('{}', { status: 403 }));
+    await expectAsync(session['request']('/devices/test/keys', {})).toBeRejected();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('resumes transport without discarding keys already exchanged with unchanged peers', () => {
+    const session = new CallEncryption(grant, jasmine.createSpy('fail'));
+    session['roster'] = session['approved'] = 'verified-roster';
+    session['received'].set('peer-device', 4);
+    session['sent'].add('peer-device');
+    session['generation'] = 7;
+    const refresh = spyOn(session, 'refresh').and.resolveTo();
+    session['reconnected']();
+    expect(refresh).toHaveBeenCalled();
+    expect(session['received'].get('peer-device')).toBe(4);
+    expect(session['sent'].has('peer-device')).toBeTrue();
+    expect(session['generation']).toBe(7);
+    expect(session['approved']).toBe('verified-roster');
+  });
+
   it('keeps an early envelope until LiveKit has announced its sender', async () => {
     const session = new CallEncryption(grant, jasmine.createSpy('fail'));
     session['snapshot'] = {

@@ -155,7 +155,7 @@ def test_encrypted_message_api_search_edits_and_upload(tmp_path, ring, monkeypat
 def test_backfill_rotation_resume_and_wrong_key_startup(tmp_path, ring, monkeypatch):
     from sqlalchemy import select
     from app.main import app
-    from app.db.models import Attachment, EncryptionCleanup, Message, EncryptionKeyCheck
+    from app.db.models import Attachment, EncryptionCleanup, Message, EncryptionKeyCheck, RoomSession
     from app.db.session import SessionLocal
     from app.services.attachment_storage import resolve_attachment_path
     from app.services.encryption_migration import migrate, status, verify
@@ -167,6 +167,8 @@ def test_backfill_rotation_resume_and_wrong_key_startup(tmp_path, ring, monkeypa
         headers = {'Authorization':'Bearer '+token}
         group = client.post('/api/conversations/group', headers=headers, json={'name':'Backfill test','member_user_ids':[]}).json()
         try:
+            invitation = client.post('/api/rooms/start', headers=headers, json={}).json()
+            meeting_id = UUID(invitation['session_id'])
             message = client.post(f"/api/channels/{group['primary_channel_id']}/messages", headers=headers,
                 data={'content':'Legacy text'}, files={'files':('old.txt',b'legacy file bytes','text/plain')}).json()
             with SessionLocal() as db:
@@ -183,7 +185,7 @@ def test_backfill_rotation_resume_and_wrong_key_startup(tmp_path, ring, monkeypa
                 result = migrate(db)
                 assert result['files'] >= 1 and result['messages'] >= 1
                 assert not legacy.exists()
-                assert migrate(db) == {'messages':0,'room_messages':0,'files':0}
+                assert migrate(db) == {'messages':0,'room_messages':0,'room_invites':0,'files':0}
                 assert verify(db)['messages'] >= 1
                 before = db.get(Message,mid).encrypted_content
                 generate_keyring(ring[0], rotate=True)
@@ -192,7 +194,11 @@ def test_backfill_rotation_resume_and_wrong_key_startup(tmp_path, ring, monkeypa
                 after = db.get(Message,mid).encrypted_content
                 assert after != before and after[4:20].hex() == crypto.required_keyring().active
                 assert db.get(Message,mid).content == 'Legacy text'
-                verify(db)
+                from app.services.meeting_rooms import invitation as recover_invite
+                room = db.get(RoomSession,meeting_id)
+                assert room.encrypted_invite[4:20].hex() == crypto.required_keyring().active
+                assert recover_invite(room) == invitation['invite']
+                assert verify(db)['room_invites'] >= 1
                 rotated = json.loads(ring[0].read_text(encoding='utf-8'))
                 ring[0].write_text(json.dumps({'active':ring[1]['active'], 'keys':{ring[1]['active']:base64.b64encode(os.urandom(32)).decode()}}), encoding='utf-8')
                 with pytest.raises(crypto.EncryptionUnavailable):

@@ -8,6 +8,13 @@ const {uiBase, fixture, output, api, login, instrument, verify, checkCallLayout}
   const text = channels.find(c => c.type === 'text');
   const browser = await chromium.launch({headless: true, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--mute-audio']});
   const pages = [];
+  async function reaction(from, to, label, emoji) {
+    await from.getByRole('button', {name: 'Реакции', exact: true}).click();
+    await from.getByRole('button', {name: label, exact: true}).click();
+    await expect(to.locator('.reaction-bubble').filter({hasText: emoji})).toBeVisible();
+    await from.keyboard.press('Escape');
+    await expect(from.getByRole('button', {name: 'Завершить звонок', exact: true}).first()).toBeVisible();
+  }
   try {
     for (const session of sessions) {
       const context = await browser.newContext({viewport: {width: 1440, height: 1000}});await instrument(context);
@@ -20,6 +27,8 @@ const {uiBase, fixture, output, api, login, instrument, verify, checkCallLayout}
     await a.getByRole('button', {name: 'Позвонить', exact: true}).first().click();
     await b.getByRole('button', {name: 'Ответить', exact: true}).first().click();
     await verify([a, b]);
+    await reaction(a, b, 'Сердце', '❤️');
+    await reaction(b, a, 'Аплодисменты', '👏');
     await a.getByRole('button', {name: 'Включить камеру', exact: true}).first().click();
     await b.waitForFunction(() => [...document.querySelectorAll('video')].some(v => v.videoWidth > 0));
     await a.getByRole('button', {name: 'Показать экран', exact: true}).first().click();
@@ -39,17 +48,19 @@ const {uiBase, fixture, output, api, login, instrument, verify, checkCallLayout}
       if (await expand.isVisible()) await expand.click();
     }
     await verify(pages);
+    await reaction(a, b, 'Смех', '😂');
+    await reaction(pages[2], a, 'Огонь', '🔥');
     await a.getByRole('button', {name: 'Включить камеру', exact: true}).first().click();
     await b.waitForFunction(() => [...document.querySelectorAll('video')].some(v => v.videoWidth > 0));
     await a.getByRole('button', {name: 'Показать экран', exact: true}).first().click();
-    await expect(b.locator('.conference-stage--presentation')).toBeVisible();
+    await expect(b.locator('.presentation')).toBeVisible();
     await a.getByRole('button', {name: 'Остановить показ экрана', exact: true}).first().click();
-    await expect(b.locator('.conference-stage--presentation')).toHaveCount(0);
+    await expect(b.locator('.presentation')).toHaveCount(0);
     await b.screenshot({path: output + '/group-encrypted.png'});
     await checkCallLayout(b, 'group-auto');
     for (const page of pages) await page.getByRole('button', {name: 'Завершить звонок', exact: true}).first().click();
     for (const page of pages) await page.waitForFunction(() => window.testPeers.every(pc => pc.connectionState === 'closed'));
-    console.log('PASS encrypted direct and three-person group calls: PCM, camera, screen, direct rejoin, leave');
+    console.log('PASS encrypted direct and three-person group calls: PCM, camera, screen, authenticated reactions, direct rejoin, leave');
   } catch (error) {
     for (let i = 0; i < pages.length; i++) await pages[i].screenshot({path: output + '/account-call-failure-' + i + '.png'});
     throw error;

@@ -65,7 +65,7 @@ def test_account_rejoin_without_name_consumes_one_entry_and_kick_cannot_be_bypas
         assert len({r.json()['participant_id'] for r in results})==1
         with SessionLocal() as db:assert db.get(RoomSession,UUID(owner['session_id'])).invite_uses==1
         assert c.get('/api/rooms/invite/'+link,headers=auth(token)).json()['can_join'] is True
-        assert c.get('/api/rooms/invite/'+link).json()['can_join'] is False
+        assert c.get('/api/rooms/invite/'+link).json()['can_join'] is True
         c.post('/api/rooms/control',headers=auth(owner['token']),json={'action':'kick','participant_id':member['participant_id']})
         assert enter(None).status_code==403
         assert c.get('/api/rooms/invite/'+link,headers=auth(token)).json()['can_join'] is False
@@ -97,7 +97,7 @@ def test_invalid_account_never_falls_back_to_guest_and_revocation_invalidates_me
         delete_user(registration['email'])
 
 
-def test_registered_admission_respects_locked_and_expired_links(meeting):
+def test_registered_admission_respects_lock_but_has_no_expiry(meeting):
     c, _, owner=meeting
     token, registration=register_regular_user(c)
     try:
@@ -109,6 +109,6 @@ def test_registered_admission_respects_locked_and_expired_links(meeting):
         from datetime import timedelta
         with SessionLocal() as db:
             db.get(RoomSession,UUID(owner['session_id'])).invite_expires_at=service.now()-timedelta(seconds=1);db.commit()
-        assert c.post(route,headers=auth(token),json=body).status_code==410
+        assert c.post(route,headers=auth(token),json=body).status_code==200
     finally:
         delete_user(registration['email'])

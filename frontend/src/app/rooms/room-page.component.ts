@@ -4,6 +4,8 @@ import {
   ConferenceScreen,
 } from '../shared/conference-stage.component';
 import { mediaStreamForTrack } from '../shared/livekit-media-stream';
+import { CallReactions } from '../shared/call-reactions';
+import { CallReactionPickerComponent } from '../shared/call-reaction-picker.component';
 import {
   Component,
   ChangeDetectorRef,
@@ -52,6 +54,7 @@ interface MeetingState {
   locked: boolean;
   chat_revision: number;
   owner_deadline: string | null;
+  owner_present?: boolean;
   server_time: string;
   remaining_uses: number | null;
   participants: Person[];
@@ -91,6 +94,7 @@ interface Video {
     CommonModule,
     FormsModule,
     ConferenceStageComponent,
+    CallReactionPickerComponent,
     ThemeControllerComponent,
     AndroidCallOutputComponent,
     TextFileViewerComponent,
@@ -101,6 +105,21 @@ interface Video {
   styleUrls: ['./room-page.component.scss', './room-enamel.scss'],
 })
 export class RoomPageComponent implements OnInit, OnDestroy {
+  readonly callReactions = new CallReactions();
+  async sendReaction(emoji: string): Promise<void> {
+    await this.callReactions.send(emoji, () => this.request('POST', '/reaction', { emoji }));
+  }
+  conferenceReactions() {
+    return this.callReactions.events().map((event) => ({
+      ...event,
+      participant_id:
+        this.state()?.participants.find((p) => p.id === event.participant_id)?.user_id ||
+        event.participant_id,
+    }));
+  }
+  openInvite(): void {
+    document.getElementById('meeting-invite')?.showPopover();
+  }
   private readonly changeDetector = inject(ChangeDetectorRef);
   @ViewChild('messageList') messageList?: ElementRef<HTMLElement>;
   @ViewChild('messageEditor') messageEditor?: ElementRef<HTMLTextAreaElement>;
@@ -146,8 +165,6 @@ export class RoomPageComponent implements OnInit, OnDestroy {
   private messagesLoaded = false;
   private copyTimer?: ReturnType<typeof setTimeout>;
   name = this.account?.user.nick || '';
-  hours = 24;
-  uses = 49;
   text = '';
   reply: Message | null = null;
   editing: Message | null = null;
@@ -232,17 +249,16 @@ export class RoomPageComponent implements OnInit, OnDestroy {
         }
       }
       if (this.personal && this.account && this.profile()) {
-        const info = await this.request<{ active: boolean; cleanup_pending: boolean }>(
+        const info = await this.request<{ active: boolean; invite: string | null }>(
           'GET',
           '/mine',
           undefined,
           this.account.access_token,
         );
-        this.notice.set(
-          info.cleanup_pending
-            ? 'Предыдущая встреча завершается. Попробуйте через несколько секунд.'
-            : '',
-        );
+        if (info.invite || !info.active) {
+          this.invite.set(info.invite ? this.inviteUrl(info.invite) : '');
+          this.saveInvite();
+        }
       } else if (!this.personal) {
         await this.loadInvitation();
       }
@@ -274,7 +290,6 @@ export class RoomPageComponent implements OnInit, OnDestroy {
   private async loadInvitation() {
     const info = await this.request<{
       locked: boolean;
-      remaining_uses: number;
       can_join?: boolean;
       removed?: boolean;
     }>(
@@ -283,7 +298,7 @@ export class RoomPageComponent implements OnInit, OnDestroy {
       undefined,
       this.profile() ? this.account!.access_token : undefined,
     );
-    this.inviteReady.set(info.can_join ?? (!info.locked && info.remaining_uses > 0));
+    this.inviteReady.set(info.can_join ?? !info.locked);
     this.notice.set(
       this.inviteReady()
         ? ''
@@ -291,7 +306,7 @@ export class RoomPageComponent implements OnInit, OnDestroy {
           ? 'Вы удалены из встречи.'
           : info.locked
             ? 'Владелец закрыл вход во встречу.'
-            : 'Лимит входов по ссылке исчерпан.',
+            : 'Вход в комнату недоступен.',
     );
   }
   private save() {
@@ -316,6 +331,10 @@ export class RoomPageComponent implements OnInit, OnDestroy {
     } catch {}
   }
   private showError(error: unknown) {
+    if (error instanceof HttpErrorResponse && error.status === 410) {
+      this.ended.set(true);
+      this.inviteReady.set(false);
+    }
     const detail = error instanceof HttpErrorResponse ? error.error?.detail : null;
     this.error.set(
       typeof detail === 'string'
@@ -353,12 +372,7 @@ export class RoomPageComponent implements OnInit, OnDestroy {
       let t: Ticket;
       if (this.personal) {
         if (!this.account) return;
-        t = await this.request<Ticket>(
-          'POST',
-          '/start',
-          { hours: this.hours, uses: this.uses },
-          this.account.access_token,
-        );
+        t = await this.request<Ticket>('POST', '/start', {}, this.account.access_token);
         // Migrate an old owner's saved invite only after the server confirms
         // that the returned room participant belongs to this account.
         if (!t.invite && !this.invite())
@@ -472,6 +486,7 @@ export class RoomPageComponent implements OnInit, OnDestroy {
         this.save();
       }
       await this.refresh();
+      if (this.notice() === 'Связь с сервером прервана. Пробуем восстановить…') this.notice.set('');
     } catch (error) {
       if (error instanceof HttpErrorResponse && [401, 403, 410].includes(error.status)) {
         this.showError(error);
@@ -518,6 +533,7 @@ export class RoomPageComponent implements OnInit, OnDestroy {
     }
     const room = new Room({ adaptiveStream: true, dynacast: true, ...encryption?.options });
     this.room = room;
+    this.callReactions.bind(room);
     await encryption?.attach(room);
     room.on(RoomEvent.TrackSubscribed, (track, _publication, p) => {
       if (track.kind === Track.Kind.Audio) {
@@ -765,6 +781,7 @@ export class RoomPageComponent implements OnInit, OnDestroy {
     }
   }
   private async disconnectMedia() {
+    this.callReactions.clear();
     this.encryption()?.close();
     this.encryption.set(null);
     window.kvaAndroid?.directAudio?.(false);
@@ -790,23 +807,32 @@ export class RoomPageComponent implements OnInit, OnDestroy {
   }
   async leave(end = false) {
     await this.run(async () => {
-      await this.request('POST', end ? '/control' : '/leave', end ? { action: 'end' } : undefined);
+      const result = await this.request<{ next_invite?: string }>(
+        'POST',
+        end ? '/control' : '/leave',
+        end ? { action: 'end' } : undefined,
+      );
       await this.disconnect();
       this.clearSession();
       this.ended.set(end);
       this.state.set(null);
-      this.notice.set('');
+      if (end && result.next_invite) {
+        this.invite.set(this.inviteUrl(result.next_invite));
+        this.saveInvite();
+      }
+      this.notice.set(
+        end
+          ? 'Комната закрыта. Для следующей встречи подготовлена новая ссылка.'
+          : 'Комната остаётся открытой по прежней ссылке.',
+      );
     });
   }
   private inviteUrl(raw: string) {
     return (API_BASE_URL.startsWith('https://') ? API_BASE_URL : location.origin) + '/room/' + raw;
   }
-  async rotate() {
+  async loadInvite() {
     await this.run(async () => {
-      const r = await this.request<{ invite: string }>('POST', '/invite', {
-        hours: this.hours,
-        uses: this.uses,
-      });
+      const r = await this.request<{ invite: string }>('POST', '/invite', {});
       this.invite.set(this.inviteUrl(r.invite));
       this.saveInvite();
       this.copied.set(false);

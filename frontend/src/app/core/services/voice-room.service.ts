@@ -1,4 +1,5 @@
 import { mediaStreamForTrack } from '../../shared/livekit-media-stream';
+import { CallReactions, publishCallReaction } from '../../shared/call-reactions';
 import { observeCall } from './call-telemetry';
 import { ParticipantAudioOutput } from '../../shared/participant-audio-output';
 import { authenticatedWebSocket } from './authenticated-websocket';
@@ -236,6 +237,15 @@ function saveVoiceSettings(settings: VoiceSettings): void {
   providedIn: 'root',
 })
 export class VoiceRoomService {
+  readonly reactions = new CallReactions();
+  async sendReaction(emoji: string): Promise<void> {
+    const room = this.room;
+    const token = this.lastJoinContext?.token;
+    if (room && token)
+      await this.reactions.send(emoji, () =>
+        publishCallReaction('/voice/rooms/' + room.name + '/reaction', token, emoji),
+      );
+  }
   readonly encryption = signal<CallEncryption | null>(null);
   private readonly workspaceApi = inject(WorkspaceApiService);
 
@@ -909,6 +919,7 @@ export class VoiceRoomService {
       stopLocalTrackOnUnpublish: false,
     });
     this.room = room;
+    this.reactions.bind(room);
     await encryption?.attach(room);
     this.stopTelemetry?.();
     this.stopTelemetry = observeCall(room, () => this.lastJoinContext?.token ?? null);
@@ -1854,6 +1865,7 @@ export class VoiceRoomService {
   }
 
   private async disconnectRoom(): Promise<void> {
+    this.reactions.clear();
     this.encryption()?.close();
     this.encryption.set(null);
     this.stopTelemetry?.();

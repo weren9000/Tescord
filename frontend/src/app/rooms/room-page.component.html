@@ -53,21 +53,18 @@
       } @else if (personal && !account) {
         <a class="primary" href="/login">Войти, чтобы начать встречу</a>
       } @else if (personal) {
-        <details class="entry-settings">
-          <summary>Настройки ссылки<app-ui-icon name="down" /></summary>
-          <div class="settings">
-            <label
-              >Ссылка действует
-              <select [(ngModel)]="hours">
-                <option [ngValue]="1">1 час</option>
-                <option [ngValue]="24">24 часа</option>
-                <option [ngValue]="168">7 дней</option>
-              </select></label
-            ><label
-              >Количество входов <input type="number" min="1" max="1000" [(ngModel)]="uses"
-            /></label>
-          </div>
-        </details>
+        <p class="hint">Комната и ссылка действуют, пока вы не закроете комнату для всех.</p>
+        @if (invite()) {
+          <input
+            class="persistent-invite"
+            readonly
+            [value]="invite()"
+            aria-label="Ссылка на комнату"
+          />
+          <button [disabled]="busy()" (click)="copyInvite()">
+            {{ copied() ? 'Ссылка скопирована' : 'Скопировать ссылку' }}
+          </button>
+        }
         <button class="primary" [disabled]="busy()" (click)="join()">
           Начать / вернуться во встречу
         </button>
@@ -105,9 +102,9 @@
       <app-call-encryption [session]="encryption()" />
     </header>
     <div class="meeting-status">
-      @if (state()?.owner_deadline) {
+      @if (state()?.owner_present === false) {
         <div class="owner-away" role="status">
-          Владелец отключился · до завершения {{ countdown() }}. Он может вернуться.
+          Владелец сейчас не в комнате. Встреча продолжается.
         </div>
       }
       @if (!connected()) {
@@ -128,6 +125,8 @@
         [sessionKey]="ticket()?.session_id || ''"
         [participants]="conferencePeople()"
         [screens]="conferencePresentations()"
+        [reactions]="conferenceReactions()"
+        [animateReactions]="callReactions.animated()"
       />
       @if (panel()) {
         <aside
@@ -452,8 +451,16 @@
             <span class="badge unread">{{ unread() > 99 ? '99+' : unread() }}</span>
           }
         </button>
+        <app-call-reaction-picker
+          [controller]="callReactions"
+          [disabled]="!connected()"
+          [hasInvite]="true"
+          (reaction)="sendReaction($event)"
+          (settings)="openSettings(settingsDialog)"
+          (invite)="openInvite()"
+        />
         <button
-          class="icon-button"
+          class="icon-button meeting-settings-button"
           title="Настройки встречи"
           aria-label="Настройки встречи"
           aria-haspopup="dialog"
@@ -498,9 +505,9 @@
           }}</span>
         </button>
       } @else {
-        <p class="hint">
-          Ссылка не сохранена в этом браузере. Новую можно создать в настройках встречи.
-        </p>
+        @if (ticket()?.is_owner) {
+          <button [disabled]="busy()" (click)="loadInvite()">Получить ссылку</button>
+        }
       }
       @if (ticket()?.is_owner) {
         <button
@@ -565,22 +572,11 @@
       @if (ticket()?.is_owner) {
         <section class="invite-settings">
           <h3>Приглашение</h3>
-          <div class="settings">
-            <label
-              >Срок новой ссылки<select [(ngModel)]="hours">
-                <option [ngValue]="1">1 час</option>
-                <option [ngValue]="24">24 часа</option>
-                <option [ngValue]="168">7 дней</option>
-              </select></label
-            ><label
-              >Количество входов<input type="number" min="1" max="1000" [(ngModel)]="uses"
-            /></label>
-          </div>
           <p class="hint">
-            Осталось входов: {{ state()?.remaining_uses }}. Новая ссылка заменяет предыдущую.
+            Ссылка бессрочная. Участники могут возвращаться, даже когда вас нет в комнате. Новая
+            ссылка появится после закрытия комнаты для всех.
           </p>
-          <button [disabled]="busy()" (click)="rotate()">Выдать новую ссылку</button
-          ><button [disabled]="busy()" (click)="control(state()?.locked ? 'unlock' : 'lock')">
+          <button [disabled]="busy()" (click)="control(state()?.locked ? 'unlock' : 'lock')">
             {{ state()?.locked ? 'Открыть вход' : 'Закрыть вход' }}
           </button>
         </section>
@@ -597,12 +593,15 @@
         <p class="alert" role="alert">{{ error() }}</p>
       }
       <p class="hint">
-        После вашего выхода встреча продолжится ещё 5 минут. Если вернётесь, она останется открытой.
+        После вашего выхода комната останется открытой. Вы и участники сможете вернуться по прежней
+        ссылке.
       </p>
       <button [disabled]="busy()" (click)="finishMeeting(exitDialog)">Выйти</button>
-      <p class="hint">Завершение для всех отключит участников и удалит чат и файлы.</p>
+      <p class="hint">
+        Закрытие для всех отключит участников, удалит чат и файлы этой встречи и заменит ссылку.
+      </p>
       <button class="danger" [disabled]="busy()" (click)="finishMeeting(exitDialog, true)">
-        Завершить для всех
+        Закрыть для всех
       </button>
     </dialog>
   }

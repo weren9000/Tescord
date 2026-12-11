@@ -1220,6 +1220,20 @@ dialog {
   width: 20px;
   height: 20px;
 }
+.persistent-invite {
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+}
+@media (max-width: 600px) {
+  .meeting-toolbar {
+    grid-template-columns: minmax(0, 1fr) 44px;
+  }
+  .meeting-toolbar .toolbar-start,
+  .meeting-toolbar .meeting-settings-button {
+    display: none;
+  }
+}
 @media (max-width: 1000px) {
   .stage.presenting.has-cameras {
     grid-template-columns: minmax(0, 1fr);

@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, UploadFile, File,
 from fastapi.responses import FileResponse, Response
 from livekit import api
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select, func, tuple_
+from sqlalchemy import select, func, tuple_, or_
 from sqlalchemy.orm import Session
 
 from app.api.dependencies.auth import get_current_user, resolve_user_from_token
@@ -23,13 +23,15 @@ from app.db.models import (User, MeetingRoom, RoomSession, RoomParticipant,
 from app.db.session import get_db
 from app.services import meeting_rooms as service
 from app.services.rate_limits import enforce_limit
+from app.services.call_reactions import CallReactionInput, publish_reaction
 
 router = APIRouter(prefix='/rooms', tags=['rooms'])
 
 
 class InviteOptions(BaseModel):
-    hours: int = Field(default=24, ge=1, le=168)
-    uses: int = Field(default=49, ge=1, le=1000)
+    # Accept legacy clients' fields, but invitations no longer expire or run out.
+    hours: int | None = Field(default=None, ge=1, le=168)
+    uses: int | None = Field(default=None, ge=1, le=1000)
 
 
 class JoinInput(BaseModel):
@@ -78,15 +80,6 @@ def owner(p):
         raise HTTPException(403, 'Действие доступно только владельцу')
 
 
-def new_invite(meeting, options):
-    raw = secrets.token_urlsafe(32)
-    meeting.invite_hash = service.digest(raw)
-    meeting.invite_expires_at = service.now() + timedelta(hours=options.hours)
-    meeting.invite_limit = options.uses
-    meeting.invite_uses = 0
-    return raw
-
-
 def ticket(meeting, p):
     return {'token': service.issue_token(p), 'participant_id': str(p.id),
             'session_id': str(meeting.id), 'is_owner': p.is_owner,
@@ -104,11 +97,10 @@ def profiles(db, people):
 def find_invite(db, raw, *, lock=False):
     if not 32 <= len(raw) <= 128:
         raise HTTPException(404, 'Ссылка недействительна')
-    stmt = select(RoomSession).where(RoomSession.invite_hash == service.digest(raw))
-    meeting = db.scalar(stmt.with_for_update() if lock else stmt)
+    fingerprint = service.digest(raw)
+    stmt = select(RoomSession).where(or_(RoomSession.invite_hash == fingerprint, RoomSession.legacy_invite_hash == fingerprint))
+    meeting = db.scalar(stmt.with_for_update().execution_options(populate_existing=True) if lock else stmt)
     service.require_live(db, meeting)
-    if meeting.invite_expires_at <= service.now():
-        raise HTTPException(410, 'Срок действия ссылки истёк')
     return meeting
 
 
@@ -125,9 +117,9 @@ def reserve(db, meeting, p=None):
 @router.get('/mine')
 def mine(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     room = db.scalar(select(MeetingRoom).where(MeetingRoom.owner_id == user.id))
-    meeting = db.scalar(select(RoomSession).where(RoomSession.room_id == room.id)) if room else None
-    return {'name': room.name if room else 'Моя комната', 'active': bool(meeting and not meeting.ended_at and service.owner_deadline(meeting) > service.now()),
-            'cleanup_pending': bool(meeting and (meeting.ended_at or service.owner_deadline(meeting) <= service.now()))}
+    meeting = db.scalar(select(RoomSession).where(RoomSession.room_id == room.id, RoomSession.ended_at.is_(None))) if room else None
+    return {'name': room.name if room else 'Моя комната', 'active': bool(meeting),
+            'cleanup_pending': False, 'invite': service.invitation(meeting) if meeting else None}
 
 
 @router.post('/start')
@@ -135,20 +127,20 @@ def start(options: InviteOptions, user: User = Depends(get_current_user),
           authorization: str = Header(), db: Session = Depends(get_db)):
     # Lock the account to serialize creation of the permanent room as well.
     db.scalar(select(User).where(User.id == user.id).with_for_update())
-    room = db.scalar(select(MeetingRoom).where(MeetingRoom.owner_id == user.id))
+    room = db.scalar(select(MeetingRoom).where(MeetingRoom.owner_id == user.id).with_for_update())
     if not room:
         room = MeetingRoom(owner_id=user.id)
         db.add(room)
         db.flush()
-    meeting = db.scalar(select(RoomSession).where(RoomSession.room_id == room.id).with_for_update())
-    raw = None
+    meeting = db.scalar(select(RoomSession).where(RoomSession.room_id == room.id, RoomSession.ended_at.is_(None)).with_for_update())
     if meeting:
         service.require_live(db, meeting)
     else:
         meeting = RoomSession(room_id=room.id, owner_seen_at=service.now())
-        raw = new_invite(meeting, options)
         db.add(meeting)
+        service.invitation(meeting, create=True)
         db.flush()
+    raw = service.invitation(meeting, create=True)
     p = db.scalar(select(RoomParticipant).where(RoomParticipant.session_id == meeting.id, RoomParticipant.is_owner.is_(True)))
     sid = UUID(decode_access_token(authorization[7:], get_settings().secret_key)['sid'])
     if not p:
@@ -174,9 +166,9 @@ def invite_info(raw: str, authorization: str | None = Header(default=None), db: 
     m = find_invite(db, raw)
     room = db.get(MeetingRoom, m.room_id)
     previous = db.scalar(select(RoomParticipant).where(RoomParticipant.session_id == m.id, RoomParticipant.user_id == user.id)) if user else None
-    can_join = not previous.revoked if previous else not m.locked and m.invite_uses < m.invite_limit
-    return {'name': room.name, 'locked': m.locked, 'remaining_uses': max(0, m.invite_limit-m.invite_uses),
-            'expires_at': m.invite_expires_at, 'capacity': 50, 'can_join': can_join,
+    can_join = not previous.revoked if previous else not m.locked
+    return {'name': room.name, 'locked': m.locked, 'remaining_uses': None,
+            'expires_at': None, 'capacity': 50, 'can_join': can_join,
             'removed': bool(previous and previous.revoked)}
 
 
@@ -197,20 +189,19 @@ def join(raw: str, body: JoinInput, request: Request, authorization: str | None 
     # recover, impersonate, or overwrite a registered participant.
     identity = RoomParticipant.user_id == user.id if user else (
         RoomParticipant.user_id.is_(None) & (RoomParticipant.join_hash == service.digest(body.nonce)))
-    if user and db.get(MeetingRoom, m.room_id).owner_id == user.id:
+    is_owner = bool(user and db.get(MeetingRoom, m.room_id).owner_id == user.id)
+    if is_owner:
         identity = RoomParticipant.is_owner.is_(True)
     p = db.scalar(select(RoomParticipant).where(RoomParticipant.session_id == m.id, identity))
     if p and p.revoked:
         raise HTTPException(403, 'Вы удалены из встречи')
     if not p:
-        if m.locked:
+        if m.locked and not is_owner:
             raise HTTPException(403, 'Владелец закрыл вход')
-        if m.invite_uses >= m.invite_limit:
-            raise HTTPException(410, 'Лимит входов по ссылке исчерпан')
-        reserve(db, m)
         p = RoomParticipant(session_id=m.id, name=user.username if user else body.name,
-                            user_id=user.id if user else None, auth_session_id=sid,
+                            user_id=user.id if user else None, auth_session_id=sid, is_owner=is_owner,
                             join_hash=service.digest('account:'+str(user.id)) if user else service.digest(body.nonce), last_seen_at=service.now())
+        reserve(db, m, p if is_owner else None)
         db.add(p)
         m.invite_uses += 1
     else:
@@ -244,13 +235,12 @@ def state(authorization: str = Header(), db: Session = Depends(get_db)):
     m, p = access(db, authorization)
     people = db.scalars(select(RoomParticipant).where(RoomParticipant.session_id == m.id,
         RoomParticipant.revoked.is_(False), RoomParticipant.last_seen_at > service.now()-service.PRESENCE_TTL)).all()
-    absent = m.owner_left_at is not None or m.owner_seen_at < service.now()-timedelta(seconds=30)
     profile = profiles(db, people)
     return {'name': db.get(MeetingRoom, m.room_id).name, 'locked': m.locked,
             'chat_revision': m.chat_revision,
-            'owner_deadline': service.owner_deadline(m) if absent else None,
-            'server_time': service.now(), 'invite_expires_at': m.invite_expires_at if p.is_owner else None,
-            'remaining_uses': m.invite_limit-m.invite_uses if p.is_owner else None,
+            'owner_deadline': None, 'owner_present': any(x.is_owner for x in people),
+            'server_time': service.now(), 'invite_expires_at': None,
+            'remaining_uses': None,
             'participants': [{'id': str(x.id), **profile[x.id], 'is_owner': x.is_owner, 'silenced': x.silenced} for x in people]}
 
 
@@ -266,10 +256,22 @@ def leave(authorization: str = Header(), db: Session = Depends(get_db)):
 
 @router.post('/control')
 def control(body: ControlInput, authorization: str = Header(), db: Session = Depends(get_db)):
+    if body.action == 'end':
+        current, participant = access(db, authorization)
+        owner(participant)
+        # Match /start's room -> session lock order. Closed generations can
+        # finish cleanup while the next invitation is already usable.
+        db.scalar(select(MeetingRoom).where(MeetingRoom.id == current.room_id).with_for_update())
     m, p = access(db, authorization, lock=True)
     owner(p)
+    next_invite = None
     if body.action == 'end':
         m.ended_at, m.invite_hash = service.now(), None
+        m.legacy_invite_hash = m.encrypted_invite = None
+        db.flush()
+        next_meeting = RoomSession(room_id=m.room_id, owner_seen_at=service.now(), owner_left_at=service.now())
+        next_invite = service.invitation(next_meeting, create=True)
+        db.add(next_meeting)
     elif body.action in {'lock', 'unlock'}:
         m.locked = body.action == 'lock'
     else:
@@ -297,14 +299,14 @@ def control(body: ControlInput, authorization: str = Header(), db: Session = Dep
                 can_publish=None if body.action == 'kick' else body.action == 'unsilence'))
         except HTTPException:
             pass
-    return {'ok': True}
+    return {'ok': True, 'next_invite': next_invite}
 
 
 @router.post('/invite')
 def rotate(options: InviteOptions, authorization: str = Header(), db: Session = Depends(get_db)):
     m, p = access(db, authorization, lock=True)
     owner(p)
-    raw = new_invite(m, options)
+    raw = service.invitation(m, create=True)
     db.commit()
     return {'invite': raw}
 
@@ -329,6 +331,15 @@ def media(authorization: str = Header(), x_kva_media_crypto: str = Header(defaul
     subject = 'user:' + str(p.user_id) if p.user_id else 'meeting:' + str(p.id)
     return {'url': settings.livekit_url, 'token': token, 'ice_servers': turn_ice_servers(subject),
         'media_crypto':grant(f'meeting-{m.id}',str(p.id),{'meeting':str(m.id),'auth_sid':str(p.auth_session_id) if p.user_id or p.is_owner else None})}
+
+
+@router.post('/reaction')
+async def call_reaction(body: CallReactionInput, authorization: str = Header(), db: Session = Depends(get_db)):
+    m, p = access(db, authorization)
+    if p.last_seen_at <= service.now() - service.PRESENCE_TTL:
+        raise HTTPException(409, 'Подключитесь к комнате, чтобы отправить реакцию')
+    return await publish_reaction(f'meeting-{m.id}', str(p.id), profiles(db, [p])[p.id]['name'],
+        body.emoji, str(p.auth_session_id) if p.user_id or p.is_owner else None)
 
 
 def message_in(db, mid, session_id):

@@ -14,6 +14,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 from app.api.dependencies.auth import bearer_scheme
 from app.core.security import decode_access_token
 from app.services.voice_sfu import enforce_participant, media_permission, prepare_voice_room
+from app.services.call_reactions import CallReactionInput, publish_reaction
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -880,6 +881,20 @@ async def create_voice_sfu_token(
     session_id = decode_access_token(credentials.credentials, settings.secret_key)["sid"]
     response.headers['Cache-Control'] = 'no-store'
     return _build_voice_sfu_token(channel, current_user, owner_muted=bool(access and access.owner_muted), session_id=session_id)
+
+
+@router.post('/rooms/{room}/reaction')
+async def call_reaction(
+    room: str, body: CallReactionInput,
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        UUID(room[7:] if room.startswith('direct-') else room)
+    except ValueError:
+        raise HTTPException(404, 'Звонок не найден') from None
+    sid = decode_access_token(credentials.credentials, settings.secret_key)['sid']
+    return await publish_reaction(room, str(current_user.id), current_user.username, body.emoji, sid)
 
 
 @router.get("/authorize-sfu", include_in_schema=False)

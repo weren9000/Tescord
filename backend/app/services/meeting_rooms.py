@@ -9,10 +9,11 @@ import asyncio
 import hashlib
 import json
 import logging
+import secrets
 import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -23,7 +24,6 @@ from app.core.security import TokenError, create_signed_token, decode_signed_tok
 from app.db.models import AuthSession, MeetingRoom, RoomParticipant, RoomSession
 from app.db.session import SessionLocal
 
-OWNER_GRACE = timedelta(minutes=5)
 PRESENCE_TTL = timedelta(seconds=60)
 logger = logging.getLogger(__name__)
 
@@ -48,20 +48,26 @@ def upload_path(upload) -> Path:
     return path
 
 
-def owner_deadline(meeting: RoomSession):
-    # Abrupt disconnects use the last acknowledged presence time, so server
-    # restarts never reset or extend the five minute grace period.
-    return (meeting.owner_left_at or meeting.owner_seen_at) + OWNER_GRACE
+def invitation(meeting: RoomSession, *, create=False):
+    from app.services.data_encryption import seal, unseal
+    if meeting.encrypted_invite:
+        return unseal(meeting.encrypted_invite, f'room-invite/{meeting.id}').decode('ascii')
+    if not create:
+        return None
+    # Older releases kept only a hash. Preserve that invitation as an alias
+    # until this meeting is closed, while making the new canonical URL recoverable.
+    meeting.legacy_invite_hash = meeting.invite_hash
+    meeting.id = meeting.id or uuid4()
+    raw = secrets.token_urlsafe(32)
+    meeting.invite_hash = digest(raw)
+    meeting.encrypted_invite = seal(raw.encode('ascii'), f'room-invite/{meeting.id}')
+    meeting.invite_expires_at = meeting.invite_limit = None
+    return raw
 
 
 def require_live(db: Session, meeting: RoomSession | None):
     if meeting is None or meeting.ended_at:
         raise HTTPException(410, 'Встреча завершена')
-    if owner_deadline(meeting) <= now():
-        meeting.ended_at = now()
-        meeting.invite_hash = None
-        db.commit()
-        raise HTTPException(410, 'Встреча завершена: владелец не вернулся за 5 минут')
 
 
 def issue_token(participant: RoomParticipant):
@@ -80,7 +86,7 @@ def principal(db: Session, token: str, *, lock=False):
     except (TokenError, KeyError, ValueError, TypeError) as exc:
         raise HTTPException(401, 'Недействительная сессия встречи') from exc
     query = select(RoomSession).where(RoomSession.id == mid)
-    meeting = db.scalar(query.with_for_update() if lock else query)
+    meeting = db.scalar(query.with_for_update().execution_options(populate_existing=True) if lock else query)
     require_live(db, meeting)
     participant = db.get(RoomParticipant, pid)
     if not participant or participant.session_id != mid or participant.revoked:
@@ -103,7 +109,7 @@ def media_permission(room: str, identity: str, metadata: str = '{}'):
     with SessionLocal() as db:
         meeting = db.get(RoomSession, mid)
         p = db.get(RoomParticipant, pid)
-        if not meeting or meeting.ended_at or owner_deadline(meeting) <= now():
+        if not meeting or meeting.ended_at:
             return None
         if not p or p.session_id != mid or p.revoked or p.last_seen_at < now() - PRESENCE_TTL:
             return None
@@ -121,12 +127,8 @@ def media_permission(room: str, identity: str, metadata: str = '{}'):
 
 
 def expire_sessions():
+    # An empty meeting is persistent. Only explicit closure queues cleanup.
     with SessionLocal() as db:
-        for meeting in db.scalars(select(RoomSession).with_for_update(skip_locked=True)):
-            if not meeting.ended_at and owner_deadline(meeting) <= now():
-                meeting.ended_at = now()
-                meeting.invite_hash = None
-        db.commit()
         return list(db.scalars(select(RoomSession.id).where(RoomSession.ended_at.is_not(None))))
 
 
@@ -149,6 +151,10 @@ def cleanup_orphan_files():
 async def cleanup(mid: UUID):
     from livekit import api
     from app.services.voice_sfu import _client
+    with SessionLocal() as db:
+        meeting = db.get(RoomSession, mid)
+        if not meeting or not meeting.ended_at:
+            return
     if get_settings().livekit_enabled:
         try:
             async with _client() as client:

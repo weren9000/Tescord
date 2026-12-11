@@ -129,6 +129,20 @@ for (const kind of ['group', 'platform', 'room']) {
         w.ng.applyChanges(a);
       };
       w.refresh();
+      const reactionRoom = {
+        name: 'meeting',
+        state: 'connected',
+        on: (_: string, handler: unknown) => {
+          w.deliverReaction = handler;
+        },
+        off: () => undefined,
+      };
+      w.reactions = kind === 'room' ? a.callReactions : a.voiceRoom.reactions;
+      w.reactions.bind(reactionRoom);
+      if (kind !== 'room') {
+        a.voiceRoom.room = reactionRoom;
+        a.voiceRoom.lastJoinContext = { token: 'fixture' };
+      }
       w.showScreens = (ids: string[]) => {
         // Share the real parent-to-stage adapter for each call surface.
         if (kind === 'room') {
@@ -171,6 +185,25 @@ for (const kind of ['group', 'platform', 'room']) {
         }),
       );
     const before = await positions();
+    await page.route('**/api/**/reaction', (route) =>
+      route.fulfill({
+        json: {
+          id: 'local-reaction',
+          participant_id: 'p0',
+          name: 'Участник 1',
+          room: 'meeting',
+          emoji: route.request().postDataJSON().emoji,
+          sent_at: Date.now(),
+        },
+      }),
+    );
+    await page.getByRole('button', { name: 'Реакции', exact: true }).click();
+    await page.getByRole('button', { name: 'Сердце', exact: true }).click();
+    await expect(stage.locator('[data-person-id="p0"] .reaction-bubble')).toBeVisible();
+    await expect.poll(positions).toEqual(before);
+    await page.screenshot({ path: testInfo.outputPath(`${kind}-reactions-desktop.png`) });
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: 'Реакции звонка' })).not.toBeVisible();
     await page.evaluate(() => {
       const w = window as any;
       w.savedTile = document.querySelector('[data-person-id="p3"]');
@@ -265,6 +298,44 @@ for (const kind of ['group', 'platform', 'room']) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
       );
+      if (width <= 393) {
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await page.evaluate(() => {
+          const w = window as any;
+          w.reactions.accept({
+            id: String(Date.now()),
+            room: 'meeting',
+            participant_id: 'p29',
+            name: 'Участник с другой страницы',
+            emoji: '🎉',
+            sent_at: Date.now(),
+          });
+        });
+        const bubble = stage
+          .locator(
+            '.scene-content > app-call-reaction-overlay .reaction-bubble[aria-label="Участник с другой страницы: 🎉"]',
+          )
+          .last();
+        await expect(bubble).toBeVisible();
+        await expect(bubble).toHaveCSS('animation-name', 'none');
+        await page.getByRole('button', { name: 'Реакции', exact: true }).click();
+        await expect(page.getByRole('dialog', { name: 'Реакции звонка' })).toBeVisible();
+        await page.screenshot({ path: testInfo.outputPath(`${kind}-reactions-${width}.png`) });
+        await page.keyboard.press('Escape');
+        const toolbar = page.locator(
+          kind === 'room' ? '.meeting-toolbar' : '.call-window__controls',
+        );
+        const buttons = await toolbar.locator('button').evaluateAll((elements) =>
+          elements
+            .map((el) => el.getBoundingClientRect())
+            .filter((r) => r.width > 0)
+            .map((r) => ({ x: r.x, y: r.y, right: r.right, width: r.width, height: r.height })),
+        );
+        expect(buttons.every((r) => r.x >= 0 && r.right <= width && r.height >= 44)).toBe(true);
+        expect(
+          Math.max(...buttons.map((r) => r.y)) - Math.min(...buttons.map((r) => r.y)),
+        ).toBeLessThan(1);
+      }
     }
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.evaluate(() => (window as any).showScreens(['p0']));

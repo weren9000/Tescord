@@ -88,7 +88,7 @@ const testContext=require('./encryption-smoke-utils.cjs');
  await third.waitForFunction(()=>window.pcs.every(pc=>pc.connectionState==='closed'),{timeout:15000});
  await expect(third.getByRole('alert').filter({visible:true})).toContainText('Не удалось проверить защиту звонка');
  await secure([owner,guest]);await audible([owner,guest]);
- await owner.getByRole('button',{name:'Выйти из встречи',exact:true}).click();await owner.getByRole('button',{name:'Завершить для всех',exact:true}).click();
+ await owner.getByRole('button',{name:'Выйти из встречи',exact:true}).click();await owner.getByRole('button',{name:'Закрыть для всех',exact:true}).click();
  for(const page of pages)await page.waitForFunction(()=>window.pcs.every(p=>p.connectionState==='closed'));
  console.log('PASS auto-approved room: PCM, camera, screen, 320/393/1024, retry, rekey silence, third participant, leave/rejoin, key substitution rejected');
  }catch(e){for(let i=0;i<pages.length;i++){await pages[i].screenshot({path:'.local/call-crypto-failure-'+i+'.png'});}throw e;}finally{releaseKeys();await browser.close();}

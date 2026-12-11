@@ -70,11 +70,11 @@ async function json(route,method='GET',body,token){const r=await fetch(api+route
   }
   await owner.screenshot({path:path.join(out,'room-desktop.png'),fullPage:true});await guest.screenshot({path:path.join(out,'room-mobile.png'),fullPage:true});
   await owner.getByRole('button',{name:'Выйти из встречи',exact:true}).click();
-  await owner.getByRole('button',{name:'Выйти',exact:true}).click();await guest.getByText(/Владелец отключился/).waitFor();
+  await owner.getByRole('button',{name:'Выйти',exact:true}).click();await guest.getByText(/Владелец сейчас не в комнате/).waitFor();
   await owner.getByRole('button',{name:'Начать / вернуться во встречу'}).click();
   await guest.waitForFunction(()=>!document.querySelector('.owner-away'));
   await owner.getByRole('button',{name:'Выйти из встречи',exact:true}).click();
-  await owner.getByRole('button',{name:'Завершить для всех'}).click();
+  await owner.getByRole('button',{name:'Закрыть для всех'}).click();
   await guest.getByRole('heading',{name:'Встреча завершена',exact:true}).waitFor();
   await guest.getByText('Для следующей встречи нужна новая ссылка.',{exact:true}).waitFor();
   assert.deepEqual(errors,[]);

@@ -33,6 +33,9 @@ class UploadAdmissionMiddleware:
     def __init__(self, app):
         self.app = app
         self.slots = asyncio.Semaphore(4)
+        # Small call-key messages must not queue behind multi-megabyte files.
+        # Keep a bounded lane large enough for a whole 30-person call to join.
+        self.media_slots = asyncio.Semaphore(32)
 
     async def __call__(self, scope, receive, send):
         if scope['type'] != 'http':
@@ -71,8 +74,9 @@ class UploadAdmissionMiddleware:
             return await JSONResponse({'detail': 'Invalid content length'}, status_code=400)(scope, receive, send)
         if length < 0 or length > maximum:
             return await JSONResponse({'detail': 'Upload too large'}, status_code=413)(scope, receive, send)
+        slots = self.media_slots if media_body else self.slots
         try:
-            await asyncio.wait_for(self.slots.acquire(), timeout=0.2)
+            await asyncio.wait_for(slots.acquire(), timeout=2 if media_body else 0.2)
         except asyncio.TimeoutError:
             return await JSONResponse({'detail': 'Upload capacity reached'}, status_code=429, headers={'Retry-After': '5'})(scope, receive, send)
         total = 0
@@ -88,4 +92,4 @@ class UploadAdmissionMiddleware:
         except UploadTooLarge:
             await JSONResponse({'detail': 'Upload too large'}, status_code=413)(scope, receive, send)
         finally:
-            self.slots.release()
+            slots.release()

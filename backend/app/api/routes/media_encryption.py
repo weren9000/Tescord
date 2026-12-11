@@ -133,7 +133,10 @@ def send(body: Envelope,device=Depends(current),db: Session=Depends(get_db)):
     for identity in sorted({device.id,body.recipient_id},key=lambda value:int.from_bytes(value.bytes[:4],'big',signed=True)):
         lock_owner(db,identity)
     peer=live_peer(db,device,body.recipient_id)
-    enforce_limit('media-envelope',str(device.id),240,60)
+    # Sequential arrivals rotate the existing sender's key for every new roster:
+    # a 30-person call needs up to 1 + ... + 29 = 435 envelopes at startup.
+    # Retain a bounded sender budget with headroom for reconnects and retries.
+    enforce_limit('media-envelope',str(device.id),600,60)
     if len(canonical(body.ciphertext)) > 16*1024:
         raise HTTPException(413,'Слишком большой конверт ключа')
     validate_ciphertext(SimpleNamespace(kind='keys',ciphertext=body.ciphertext),
@@ -147,8 +150,12 @@ def send(body: Envelope,device=Depends(current),db: Session=Depends(get_db)):
     if db.scalar(select(func.count()).select_from(MediaCryptoEnvelope).where(MediaCryptoEnvelope.recipient_id == peer.id,MediaCryptoEnvelope.acknowledged.is_(False))) >= 500:
         raise HTTPException(409,'Очередь ключей участника заполнена')
     row=MediaCryptoEnvelope(sender_id=device.id,recipient_id=peer.id,client_id=body.client_id,ciphertext=body.ciphertext,digest=digest,acknowledged=False)
-    db.add(row);db.commit()
-    return {'sequence':row.sequence}
+    db.add(row);db.flush()
+    sequence=row.sequence
+    db.commit()
+    # A departing peer can cascade-delete the envelope immediately after commit.
+    # Return the committed id without reloading an expired ORM object.
+    return {'sequence':sequence}
 
 
 class Ack(Input):

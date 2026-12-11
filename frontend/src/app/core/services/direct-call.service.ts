@@ -3,6 +3,7 @@ import { API_BASE_URL, WS_BASE_URL } from '../api/api-base';
 import { authenticatedWebSocket } from './authenticated-websocket';
 import { CallRingtone } from './call-ringtone';
 import { DirectCallMedia } from './direct-call-media';
+import { publishCallReaction } from '../../shared/call-reactions';
 
 export interface DirectCallPeer {
   user_id: string;
@@ -20,6 +21,14 @@ interface CallMessage {
 
 @Injectable({ providedIn: 'root' })
 export class DirectCallService extends DirectCallMedia {
+  async sendReaction(emoji: string): Promise<void> {
+    const room = this.room;
+    const token = this.currentToken;
+    if (room && token)
+      await this.reactions.send(emoji, () =>
+        publishCallReaction('/voice/rooms/' + room.name + '/reaction', token, emoji),
+      );
+  }
   private socket: WebSocket | null = null;
   private currentToken: string | null = null;
   private currentUserId: string | null = null;

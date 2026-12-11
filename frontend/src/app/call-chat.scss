@@ -118,3 +118,16 @@
     margin-left: 0;
   }
 }
+.call-window__stage--direct {
+  position: relative;
+}
+@media (max-width: 600px) {
+  .messenger-shell .call-window__controls .call-settings-button {
+    display: none;
+  }
+  .messenger-shell .call-window__controls {
+    flex-wrap: nowrap;
+    gap: 0;
+    padding-inline: 0;
+  }
+}

@@ -55,10 +55,10 @@ def test_guest_scope_and_one_room(meeting):
     assert c.get('/api/rooms/state',headers=auth(guest['token'])).status_code==200
 
 
-def test_link_usage_is_atomic_and_reconnect_free(meeting):
+def test_link_is_stable_and_concurrent_reconnect_is_idempotent(meeting):
     c, _, t=meeting
     new=c.post('/api/rooms/invite',headers=auth(t['token']),json={'uses':1}).json()
-    assert join(c,t).status_code==410
+    assert new['invite']==t['invite']
     t={**t,**new}
     for _ in range(3):assert c.get('/api/rooms/invite/'+t['invite']).status_code==200
     nonce=secrets.token_urlsafe(32)
@@ -66,8 +66,8 @@ def test_link_usage_is_atomic_and_reconnect_free(meeting):
         results=list(pool.map(lambda _:join(c,t,nonce),range(4)))
     assert all(r.status_code==200 for r in results),[r.text for r in results]
     assert len({r.json()['participant_id'] for r in results})==1
-    assert join(c,t).status_code==410
     with SessionLocal() as db:assert db.get(RoomSession,UUID(t['session_id'])).invite_uses==1
+    assert join(c,t).status_code==200
 
 
 def test_fifty_capacity_and_owner_reserved(meeting):
@@ -81,19 +81,20 @@ def test_fifty_capacity_and_owner_reserved(meeting):
     assert c.post('/api/rooms/start',headers=auth(user),json={}).status_code==200
 
 
-def test_owner_five_minutes_return_and_expiry(meeting):
+def test_owner_absence_never_closes_room(meeting):
     c,user,t=meeting
     guest=join(c,t).json()
     c.post('/api/rooms/leave',headers=auth(t['token']))
     with SessionLocal() as db:
-        m=db.get(RoomSession,UUID(t['session_id']));m.owner_left_at=service.now()-timedelta(seconds=299);db.commit()
+        m=db.get(RoomSession,UUID(t['session_id']));m.owner_left_at=service.now()-timedelta(days=365);db.commit()
     assert c.post('/api/rooms/heartbeat',headers=auth(guest['token'])).status_code==200
     assert c.post('/api/rooms/start',headers=auth(user),json={}).status_code==200
     with SessionLocal() as db:
         m=db.get(RoomSession,UUID(t['session_id']));assert m.owner_left_at is None
-        m.owner_seen_at=service.now()-timedelta(seconds=301);db.commit()
-    assert c.get('/api/rooms/state',headers=auth(guest['token'])).status_code==410
-    assert service.media_permission('meeting-'+t['session_id'],guest['participant_id']) is None
+        m.owner_seen_at=service.now()-timedelta(days=365);db.commit()
+    assert c.get('/api/rooms/state',headers=auth(guest['token'])).status_code==200
+    assert service.media_permission('meeting-'+t['session_id'],guest['participant_id']) is True
+    assert UUID(t['session_id']) not in service.expire_sessions()
 
 
 def test_lock_kick_and_silence(meeting):
@@ -151,12 +152,12 @@ def test_cross_meeting_denied(meeting):
     finally:delete_user(payload['email'])
 
 
-def test_expired_link_does_not_disconnect_existing_guests(meeting):
+def test_legacy_expiry_is_ignored_for_persistent_room(meeting):
     c,_,t=meeting
     guest=join(c,t).json()
     with SessionLocal() as db:
         m=db.get(RoomSession,UUID(t['session_id']));m.invite_expires_at=service.now()-timedelta(seconds=1);db.commit()
-    assert join(c,t).status_code==410
+    assert join(c,t).status_code==200
     assert c.post('/api/rooms/heartbeat',headers=auth(guest['token'])).status_code==200
 
 

@@ -34,11 +34,13 @@ async function instrument(context) {
     const Native = RTCPeerConnection;
     window.RTCPeerConnection = class extends Native {constructor(...args) {super(...args);window.testPeers.push(this);}};
     const gum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    window.testAudioSources = [];
     navigator.mediaDevices.getUserMedia = async constraints => {
       if (!constraints.audio) return gum(constraints);
       const ctx = new AudioContext();await ctx.resume();
       const source = ctx.createOscillator(), dest = ctx.createMediaStreamDestination();
       source.frequency.value = 440;source.connect(dest);source.start();
+      window.testAudioSources.push({ctx, source, dest});
       return dest.stream;
     };
     navigator.mediaDevices.getDisplayMedia = () => gum({video: true, audio: false});
@@ -82,9 +84,9 @@ async function checkCallLayout(page, name) {
       expect(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)).toBe(false);
       const leave=page.getByRole('button',{name:/^(Завершить звонок|Выйти из встречи)$/}).first();
       await expect(leave).toBeInViewport();
-      const controls=page.locator('.call-window__controls > button');
+      const controls=page.locator('.call-window__controls button');
       if(await controls.count()) {
-        const tops=await controls.evaluateAll(buttons=>buttons.map(button=>Math.round(button.getBoundingClientRect().top)));
+        const tops=await controls.evaluateAll(buttons=>buttons.filter(button=>button.getBoundingClientRect().width>0).map(button=>Math.round(button.getBoundingClientRect().top)));
         expect(new Set(tops).size).toBe(1);
       }
       await page.screenshot({path:path.join(output,`${name}-${scheme}-${width}.png`)});

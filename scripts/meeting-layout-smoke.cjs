@@ -38,10 +38,11 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
    if([1440,393].includes(width))await page.screenshot({path:`.local/room-design/chat-${width}.png`});
    await page.getByRole('button',{name:'Закрыть панель'}).click();
   }
+  await page.setViewportSize({width:1440,height:900});
   await page.getByRole('button',{name:'Пригласить по ссылке'}).click();await page.getByRole('button',{name:'Скопировать ссылку',exact:true}).click();await page.getByText('Ссылка скопирована',{exact:true}).waitFor();
   assert((await page.evaluate(()=>navigator.clipboard.readText())).endsWith('/room/example'));await page.keyboard.press('Escape');
   await page.getByRole('button',{name:'Настройки встречи',exact:true}).click();await page.getByRole('dialog',{name:'Настройки встречи'}).waitFor();await page.keyboard.press('Escape');
-  await page.getByRole('button',{name:'Выйти из встречи'}).click();await page.getByRole('button',{name:'Завершить для всех',exact:true}).waitFor();await page.keyboard.press('Escape');
+  await page.getByRole('button',{name:'Выйти из встречи'}).click();await page.getByRole('button',{name:'Закрыть для всех',exact:true}).waitFor();await page.keyboard.press('Escape');
   await page.setViewportSize({width:1440,height:900});await page.evaluate(()=>{peopleCount(6);const canvas=document.createElement('canvas');canvas.width=1280;canvas.height=720;const c=canvas.getContext('2d');c.fillStyle='#243344';c.fillRect(0,0,1280,720);c.fillStyle='white';c.font='36px sans-serif';c.fillText('Демонстрация экрана',80,120);const stream=canvas.captureStream();const track={mediaStreamTrack:stream.getVideoTracks()[0],attach:el=>{el.srcObject=stream;void el.play();},detach:el=>{el.srcObject=null;}};window.screenTrack=track;roomFixture.videos.set([{id:'screen',participant:'p0',name:'Александр',screen:true,track}]);ng.applyChanges(roomFixture);});
   assert.equal(await page.locator('.participant-tile').count(),0);
   const stage=await page.locator('.stage').boundingBox(),screen=await page.locator('.presentation').boundingBox();assert(Math.abs(stage.width-screen.width)<1);

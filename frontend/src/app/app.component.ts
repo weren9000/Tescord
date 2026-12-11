@@ -4,6 +4,8 @@ import {
   ConferenceScreen,
 } from './shared/conference-stage.component';
 import { DialogSurfaceDirective } from './shared/dialog-surface.directive';
+import { CallReactionPickerComponent } from './shared/call-reaction-picker.component';
+import { CallReactionOverlayComponent } from './shared/call-reaction-overlay.component';
 import { MessageTextPresenter } from './core/services/message-text.presenter';
 import { MessageEditState, MessageEditSession } from './core/services/message-edit-state';
 import { ApplicationsComponent } from './workspace/applications.component';
@@ -717,6 +719,8 @@ const DEFAULT_SERVER_ICON_ASSET_BY_NAME: Record<string, string> = {
     FormsModule,
     MediaStreamSrcDirective,
     ConferenceStageComponent,
+    CallReactionPickerComponent,
+    CallReactionOverlayComponent,
     SectionNavigationComponent,
     UiIconComponent,
     CallEncryptionComponent,
@@ -3214,6 +3218,15 @@ export class AppComponent {
 
     return this.voiceMuted() || this.voiceOwnerMuted();
   });
+  readonly activeCallReactions = computed(() =>
+    this.activeCallSurface()?.kind === 'direct'
+      ? this.directCall.reactions
+      : this.voiceRoom.reactions,
+  );
+  async sendCallReaction(emoji: string): Promise<void> {
+    if (this.activeCallSurface()?.kind === 'direct') await this.directCall.sendReaction(emoji);
+    else await this.voiceRoom.sendReaction(emoji);
+  }
   readonly activeCallVolume = computed(() => {
     const surface = this.activeCallSurface();
     return surface?.kind === 'direct'

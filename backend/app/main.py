@@ -127,13 +127,6 @@ async def redis_unavailable(request, exc):
                         status_code=503, headers={'Retry-After': '5'})
 
 app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.cors_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-app.add_middleware(
     TrustedHostMiddleware,
     allowed_hosts=settings.allowed_hosts,
 )
@@ -165,3 +158,14 @@ async def meeting_no_store(request, call_next):
         response.headers['Pragma'] = 'no-cache'
         response.headers['Expires'] = '0'
     return response
+
+
+# Admission/rate-limit rejections must retain CORS headers so clients can
+# distinguish a retryable 429/503 from a network failure during key exchange.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)

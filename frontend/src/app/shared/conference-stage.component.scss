@@ -96,6 +96,7 @@ select {
   text-overflow: ellipsis;
 }
 .scene-content {
+  position: relative;
   flex: 1;
   min-height: 0;
   min-width: 0;

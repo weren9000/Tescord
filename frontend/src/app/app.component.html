@@ -187,6 +187,10 @@
               }
 
               <div class="call-window__stage call-window__stage--direct">
+                <app-call-reaction-overlay
+                  [events]="activeCallReactions().events()"
+                  [animated]="activeCallReactions().animated()"
+                />
                 @if (hasAnyDirectCallScreen()) {
                   <div
                     class="direct-call-screen-stack"
@@ -359,6 +363,8 @@
                 [sessionKey]="call.id"
                 [participants]="conferencePeople()"
                 [screens]="conferencePresentations()"
+                [reactions]="activeCallReactions().events()"
+                [animateReactions]="activeCallReactions().animated()"
               />
               <aside class="call-window__roster" [hidden]="!conferenceRosterOpen()">
                 <div class="call-window__roster-head">
@@ -568,8 +574,14 @@
                 >
                   <app-ui-icon name="chat" />
                 </button>
+                <app-call-reaction-picker
+                  [controller]="activeCallReactions()"
+                  [disabled]="!activeCallMediaControlsVisible()"
+                  (reaction)="sendCallReaction($event)"
+                  (settings)="openCallAudioSettings()"
+                />
                 <button
-                  class="call-control-button"
+                  class="call-control-button call-settings-button"
                   type="button"
                   aria-label="Настройки звонка"
                   title="Настройки звонка"

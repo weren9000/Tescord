@@ -46,17 +46,21 @@ class MeetingRoom(Base):
 class RoomSession(Base):
     __tablename__ = 'room_sessions'
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
-    room_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('meeting_rooms.id', ondelete='CASCADE'), unique=True)
+    room_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('meeting_rooms.id', ondelete='CASCADE'))
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     owner_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     owner_left_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     invite_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
-    invite_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    invite_limit: Mapped[int] = mapped_column(Integer, default=49)
+    legacy_invite_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
+    encrypted_invite: Mapped[bytes | None] = mapped_column(LargeBinary)
+    invite_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    invite_limit: Mapped[int | None] = mapped_column(Integer)
     invite_uses: Mapped[int] = mapped_column(Integer, default=0)
     locked: Mapped[bool] = mapped_column(Boolean, default=False)
     chat_revision: Mapped[int] = mapped_column(Integer, default=0)
+    __table_args__ = (Index('uq_room_active_session', 'room_id', unique=True,
+                           postgresql_where=ended_at.is_(None)),)
 
 
 class RoomParticipant(Base):

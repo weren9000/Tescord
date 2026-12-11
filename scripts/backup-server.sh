@@ -18,11 +18,11 @@ flock -w 300 9
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 backup="$base/backups/daily-$stamp"
 mkdir -p "$backup"
-runuser -u postgres -- pg_dump --format=custom --exclude-table-data='public.room_*' --exclude-table-data='public.secret_*' tescord | age -R "$recipients" > "$backup/database.dump.age"
+runuser -u postgres -- pg_dump --format=custom --exclude-table-data='public.secret_*' tescord | age -R "$recipients" > "$backup/database.dump.age"
 # Preserve files before pruning anything. User uploads live outside release directories.
 storage="$base/shared/storage"
 if [ ! -d "$storage" ]; then storage="$base/app/backend/storage"; fi
-tar -cz --exclude='./meeting-files' --exclude='./uploads/secret' -C "$storage" . | age -R "$recipients" > "$backup/storage.tar.gz.age"
+tar -cz --exclude='./uploads/secret' -C "$storage" . | age -R "$recipients" > "$backup/storage.tar.gz.age"
 configs=(etc/nginx etc/systemd/system/tescord-backend.service srv/tescord/shared/backend.env "$keyring")
 for optional in etc/livekit etc/systemd/system/tescord-backend.service.d etc/tescord/data-keys; do
     if [ -e "/$optional" ]; then configs+=("$optional"); fi

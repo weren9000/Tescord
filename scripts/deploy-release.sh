@@ -45,7 +45,6 @@ runuser -u tescord -- .venv/bin/python -c 'from app.services.data_encryption imp
 # installed helper still writes plaintext backups.
 bash "$release/scripts/backup-server.sh"
 cd "$release/backend"
-runuser -u tescord -- .venv/bin/alembic upgrade head
 cp "$runtime_source" "$release/frontend/dist/frontend/browser/runtime-config.js"
 sha256sum "$release/frontend/dist/frontend/browser/runtime-config.js" > "$release/RUNTIME.sha256"
 # Keep immutable bundles referenced by browsers which loaded the previous HTML.
@@ -55,6 +54,10 @@ find "$previous/frontend/dist/frontend/browser" -maxdepth 1 -type f \( -name '*-
 find "$release/frontend/dist/frontend/browser" -type d -exec chmod 755 {} +
 find "$release/frontend/dist/frontend/browser" -type f -exec chmod 644 {} +
 rollback() {
+    if ! grep -q 'encrypted_invite' "$previous/backend/app/db/models.py"; then
+        echo 'Automatic rollback refused: persistent rooms require a compatible backend. Repair this release or restore the verified pre-migration backup during maintenance; an old backend can expire open rooms.' >&2
+        return 1
+    fi
     if [ ! -f "$previous/backend/app/services/data_encryption.py" ]; then
         if ! runuser -u tescord -- .venv/bin/python -c '
 import sys
@@ -73,6 +76,17 @@ sys.exit(1 if encrypted else 0)
     systemctl restart tescord-backend
     echo "Release failed; restored $previous. Additive database migration retained." >&2
 }
+# Older backends expire rooms and cannot read nullable legacy invitation limits.
+# Stop their sweeper before the persistent-room migration, retaining live SFU media.
+stopped_for_migration=false
+if ! grep -q 'encrypted_invite' "$previous/backend/app/db/models.py"; then
+    systemctl stop tescord-backend
+    stopped_for_migration=true
+fi
+if ! runuser -u tescord -- .venv/bin/alembic upgrade head; then
+    if [ "$stopped_for_migration" = true ]; then systemctl start tescord-backend; fi
+    exit 1
+fi
 ln -sfn "$release" /srv/tescord/current.next
 mv -Tf /srv/tescord/current.next /srv/tescord/current
 trap rollback ERR

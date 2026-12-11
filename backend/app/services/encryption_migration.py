@@ -9,10 +9,10 @@ from pathlib import Path
 
 from sqlalchemy import func, select
 from app.core.config import get_settings
-from app.db.models import Attachment, EncryptionCleanup, Message, PendingUpload, RoomMessage, RoomUpload
+from app.db.models import Attachment, EncryptionCleanup, Message, PendingUpload, RoomMessage, RoomSession, RoomUpload
 from app.services.attachment_storage import resolve_attachment_path, _storage_relative_path
 from app.services.attachment_previews import delete_preview
-from app.services.data_encryption import check_database_keys, required_keyring
+from app.services.data_encryption import check_database_keys, required_keyring, seal, unseal
 from app.services.encrypted_files import CHUNK, StoredReader, encrypted_path, is_encrypted, write_file
 from app.services.meeting_rooms import files_root, upload_path
 
@@ -49,7 +49,7 @@ def migrate(db, *, rotate=False, batch_size=100):
     check_database_keys(db)
     db.commit()
     cleanup(db)
-    counts = {'messages':0, 'room_messages':0, 'files':0}
+    counts = {'messages':0, 'room_messages':0, 'room_invites':0, 'files':0}
     for model in (Message, RoomMessage):
         cursor = None
         while True:
@@ -68,6 +68,24 @@ def migrate(db, *, rotate=False, batch_size=100):
                     continue
                 row.content = row.content
                 counts[model.__tablename__] += 1
+            db.commit()
+    if rotate:
+        cursor = None
+        while True:
+            query = select(RoomSession).where(RoomSession.encrypted_invite.is_not(None)).order_by(RoomSession.id).limit(batch_size).with_for_update()
+            if cursor is not None:
+                query = query.where(RoomSession.id > cursor)
+            rows = db.scalars(query).all()
+            if not rows:
+                db.rollback()
+                break
+            for row in rows:
+                cursor = row.id
+                if row.encrypted_invite[4:20].hex() == ring.active:
+                    continue
+                context = f'room-invite/{row.id}'
+                row.encrypted_invite = seal(unseal(row.encrypted_invite, context), context)
+                counts['room_invites'] += 1
             db.commit()
     for model in (Attachment, PendingUpload, RoomUpload):
         cursor = None
@@ -129,6 +147,7 @@ def migrate(db, *, rotate=False, batch_size=100):
 
 def status(db):
     result = {}
+    result['room_invites_encrypted'] = db.scalar(select(func.count()).select_from(RoomSession).where(RoomSession.encrypted_invite.is_not(None)))
     for model in (Message, RoomMessage):
         result[model.__tablename__+'_plaintext'] = db.scalar(select(func.count()).select_from(model).where(model.encrypted_content.is_(None)))
     result['cleanup_pending'] = db.scalar(select(func.count()).select_from(EncryptionCleanup))
@@ -141,13 +160,18 @@ def status(db):
 
 def verify(db):
     check_database_keys(db)
-    counts = {'messages':0, 'files':0}
+    counts = {'messages':0, 'room_invites':0, 'files':0}
     for model in (Message, RoomMessage):
         for row in db.scalars(select(model).execution_options(yield_per=100)):
             if row.encrypted_content is None:
                 raise RuntimeError('Plaintext messages remain')
             row.content  # Authentication and context check, never printed.
             counts['messages'] += 1
+    for row in db.scalars(select(RoomSession).where(RoomSession.encrypted_invite.is_not(None)).execution_options(yield_per=100)):
+        raw = unseal(row.encrypted_invite, f'room-invite/{row.id}')
+        if sha256(raw).hexdigest() != row.invite_hash:
+            raise RuntimeError('Invitation integrity verification failed')
+        counts['room_invites'] += 1
     for model in (Attachment, PendingUpload, RoomUpload):
         for row in db.scalars(select(model).execution_options(yield_per=100)):
             if isinstance(row, RoomUpload):

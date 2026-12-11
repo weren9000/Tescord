@@ -1,4 +1,5 @@
 import { observeCall } from './call-telemetry';
+import { CallReactions } from '../../shared/call-reactions';
 import { CallEncryption, MediaCryptoGrant } from './call-encryption';
 import { ParticipantAudioOutput } from '../../shared/participant-audio-output';
 import { computed, signal } from '@angular/core';
@@ -10,6 +11,7 @@ export type DirectCallState = 'idle' | 'outgoing' | 'incoming' | 'connecting' | 
 
 /** LiveKit transport with the same publication sources and connection options as group calls. */
 export abstract class DirectCallMedia {
+  readonly reactions = new CallReactions();
   protected room: Room | null = null;
   readonly encryption = signal<CallEncryption | null>(null);
   private stopTelemetry: (() => void) | null = null;
@@ -111,6 +113,7 @@ export abstract class DirectCallMedia {
       stopLocalTrackOnUnpublish: false,
     });
     this.room = room;
+    this.reactions.bind(room);
     await encryption?.attach(room);
     this.stopTelemetry?.();
     this.stopTelemetry = observeCall(room, telemetryToken);
@@ -428,6 +431,7 @@ export abstract class DirectCallMedia {
     void this.playAudio();
   }
   protected disconnectMedia(): void {
+    this.reactions.clear();
     this.encryption()?.close();
     this.encryption.set(null);
     this.audioPeerId = null;

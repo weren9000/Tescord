@@ -17,13 +17,18 @@ from livekit import api
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--server', required=True, type=Path)
 parser.add_argument('--video', action='store_true', help='Exercise 30 cameras, screen sharing and adaptive video alongside audio')
+parser.add_argument('--soak-seconds', type=int, default=0, help='Run 30 independent full media clients for this duration')
+parser.add_argument('--tcp', action='store_true', help='Exercise local ICE/TCP instead of UDP')
+parser.add_argument('--visible-cameras', type=int, default=29, choices=range(1, 30), help='Remote cameras rendered per soak client (29 = entire gallery)')
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 stage = root / '.local' / ('voice-media-' + str(time.time_ns()))
 stage.mkdir(parents=True)
 key, secret = 'isolated-test', secrets.token_hex(32)
 config, plan = stage / 'server.yaml', stage / 'clients.json'
-config.write_text('port: 27880\nbind_addresses: ["127.0.0.1"]\nrtc:\n  tcp_port: 27881\n  udp_port: 27882\n  use_external_ip: false\n  node_ip: 127.0.0.1\nkeys:\n  isolated-test: ' + secret + '\n')
+config.write_text('port: 27880\nbind_addresses: ["127.0.0.1"]\nrtc:\n  tcp_port: 27881\n' +
+    ('  force_tcp: true\n' if args.tcp else '  udp_port: 27882\n') +
+    '  enable_loopback_candidate: true\n  use_external_ip: false\n  node_ip: 127.0.0.1\nlogging:\n  level: error\nkeys:\n  isolated-test: ' + secret + '\n')
 
 
 async def prepare():
@@ -43,9 +48,9 @@ with (stage / 'server.log').open('w') as log:
             room_join=True, room='browser-audio-test', can_publish=True, can_subscribe=True)).to_jwt() for i in range(32)]
         plan.write_text(json.dumps(dict(url='ws://127.0.0.1:27880', tokens=tokens)))
         result = stage / 'result.json'
-        env = dict(os.environ, VOICE_TEST_CONFIG=str(plan), VOICE_TEST_RESULT=str(result))
-        runner = 'conference-media-load.cjs' if args.video else 'voice-browser-load.cjs'
-        subprocess.run(['node', str(root / 'scripts' / runner)], cwd=root, env=env, timeout=360, check=True)
+        env = dict(os.environ, VOICE_TEST_CONFIG=str(plan), VOICE_TEST_RESULT=str(result), VOICE_SOAK_SECONDS=str(args.soak_seconds), VOICE_VISIBLE_CAMERAS=str(args.visible_cameras))
+        runner = 'conference-soak.cjs' if args.soak_seconds else 'conference-media-load.cjs' if args.video else 'voice-browser-load.cjs'
+        subprocess.run(['node', str(root / 'scripts' / runner)], cwd=root, env=env, timeout=max(360, args.soak_seconds + 1200), check=True)
         print('Verified media report:', result)
     finally:
         server.terminate()

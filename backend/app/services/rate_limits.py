@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 from functools import lru_cache
+from uuid import UUID
 
 from fastapi import HTTPException
 from starlette.responses import JSONResponse
@@ -53,6 +54,17 @@ class RateLimitMiddleware:
                         room_identity = 'meeting:' + claims['pid']
                 except (TokenError, KeyError, TypeError):
                     pass
+        elif path.startswith('/api/media-encryption/'):
+            # Thirty people behind one NAT already poll 1,200 times/minute.
+            # Only a server-signed, unexpired call capability gets its own bucket;
+            # the endpoint still performs full session/room authorization.
+            media_token = dict(scope.get('headers', [])).get(b'x-media-token', b'').decode('latin-1')
+            try:
+                claims = decode_signed_token(media_token, get_settings().secret_key)
+                if claims.get('kind') == 'media-encryption' and isinstance(claims.get('room'), str) and len(claims['room']) <= 100:
+                    room_identity = 'media:' + str(UUID(claims['identity']))
+            except (TokenError, KeyError, TypeError, ValueError, AttributeError):
+                pass
         try:
             if scope['type'] == 'websocket':
                 await asyncio.to_thread(enforce_limit, 'ws', ip, 120, 60)

@@ -163,7 +163,7 @@ export class CallEncryption {
     room.on(this.sdk.RoomEvent.ParticipantConnected, this.membershipChanged);
     room.on(this.sdk.RoomEvent.ParticipantDisconnected, this.membershipChanged);
     room.on(this.sdk.RoomEvent.Connected, this.membershipChanged);
-    room.on(this.sdk.RoomEvent.Reconnected, this.membershipChanged);
+    room.on(this.sdk.RoomEvent.Reconnected, this.reconnected);
     room.on(this.sdk.RoomEvent.TrackPublished, this.checkPublication);
     room.on(this.sdk.RoomEvent.TrackSubscribed, this.checkSubscription);
     // Missing decrypt keys are expected during exchange and while rotating.
@@ -173,6 +173,14 @@ export class CallEncryption {
       if (!this.polling && room.state === 'connected') void this.refresh();
     }, 1500);
   }
+
+  private reconnected = (): void => {
+    // A resumed transport does not necessarily change membership. Clearing peer
+    // keys here strands this client: unchanged peers have already sent theirs.
+    // refresh() validates the current signed device roster and rotates only if
+    // it actually changed; membership events still revoke departed peers at once.
+    if (!this.stopped) void this.refresh();
+  };
 
   private membershipChanged = (): void => {
     if (this.stopped) return;
@@ -233,22 +241,36 @@ export class CallEncryption {
     body?: unknown,
     method = body === undefined ? 'GET' : 'POST',
   ): Promise<T> {
-    const response = await fetch(API_BASE_URL + '/api/media-encryption' + path, {
-      method,
-      cache: 'no-store',
-      signal: AbortSignal.timeout(10000),
-      headers: {
-        'X-Media-Token': this.grant.token,
-        'X-Media-Device': this.deviceId,
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    if (!response.ok)
-      throw Object.assign(new Error('Обмен ключами звонка временно недоступен.'), {
-        status: response.status,
-      });
-    return (response.status === 204 ? undefined : await response.json()) as T;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const response = await fetch(API_BASE_URL + '/api/media-encryption' + path, {
+          method,
+          cache: 'no-store',
+          signal: AbortSignal.timeout(10000),
+          headers: {
+            'X-Media-Token': this.grant.token,
+            'X-Media-Device': this.deviceId,
+            ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+        if (!response.ok)
+          throw Object.assign(new Error('Обмен ключами звонка временно недоступен.'), {
+            status: response.status,
+          });
+        return (response.status === 204 ? undefined : await response.json()) as T;
+      } catch (error) {
+        const retryable =
+          [429, 502, 503, 504].includes((error as { status?: number }).status ?? 0) ||
+          error instanceof TypeError ||
+          (error instanceof DOMException && error.name === 'TimeoutError');
+        // Polling already retries after joining. Initial key upload needs its
+        // own bounded retry or a short admission spike strands the new client.
+        if (!this.initializing || this.stopped || attempt >= 2 || !retryable) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+        if (this.stopped) throw error;
+      }
+    }
   }
 
   private async process(request: CryptoRequest): Promise<void> {
@@ -615,7 +637,7 @@ export class CallEncryption {
     this.room?.off(this.sdk.RoomEvent.ParticipantConnected, this.membershipChanged);
     this.room?.off(this.sdk.RoomEvent.ParticipantDisconnected, this.membershipChanged);
     this.room?.off(this.sdk.RoomEvent.Connected, this.membershipChanged);
-    this.room?.off(this.sdk.RoomEvent.Reconnected, this.membershipChanged);
+    this.room?.off(this.sdk.RoomEvent.Reconnected, this.reconnected);
     this.room?.off(this.sdk.RoomEvent.TrackPublished, this.checkPublication);
     this.room?.off(this.sdk.RoomEvent.TrackSubscribed, this.checkSubscription);
     void this.request('/device', undefined, 'DELETE').catch(() => undefined);
