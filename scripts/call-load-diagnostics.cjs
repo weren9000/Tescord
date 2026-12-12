@@ -163,9 +163,26 @@ async function rendererMetrics(context, page) {
 function installRtcDiagnostics() {
   const previous = new Map();
   window.loadRtcStats = async () => {
+    const visibleVideoTracks = new Set(
+      [...document.querySelectorAll('video')]
+        .filter((element) => {
+          const rect = element.getBoundingClientRect();
+          return (
+            rect.width > 0 &&
+            rect.height > 0 &&
+            rect.bottom > 0 &&
+            rect.right > 0 &&
+            rect.top < innerHeight &&
+            rect.left < innerWidth
+          );
+        })
+        .flatMap((element) => element.srcObject?.getVideoTracks?.().map((track) => track.id) || []),
+    );
     const result = {
       inboundAudio: 0,
       inboundVideo: 0,
+      hiddenFramesDecoded: 0,
+      decodingVideoTracks: 0,
       packetsReceived: 0,
       packetsLost: 0,
       bytesReceived: 0,
@@ -222,6 +239,11 @@ function installRtcDiagnostics() {
         if (stat.type === 'inbound-rtp') {
           if (stat.kind === 'audio') result.inboundAudio++;
           if (stat.kind === 'video') result.inboundVideo++;
+          if (stat.kind === 'video' && delta('framesDecoded') > 0) {
+            result.decodingVideoTracks++;
+            if (!visibleVideoTracks.has(stat.trackIdentifier))
+              result.hiddenFramesDecoded += delta('framesDecoded');
+          }
           for (const field of [
             'packetsReceived',
             'packetsLost',

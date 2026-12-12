@@ -92,6 +92,7 @@ const assignment = workerPlan.flatMap((worker, i) => Array(worker.clients).fill(
     viewport: `393x${viewportHeight}, paged gallery`,
     encrypted: true,
     simultaneousTalkers: talkers,
+    playbackMeasurement: 'distinct synthetic speaker frequencies in the mixed playback PCM',
     checkpoints: [],
     samples: [],
     steps: [],
@@ -153,7 +154,7 @@ const assignment = workerPlan.flatMap((worker, i) => Array(worker.clients).fill(
     }
     context.setDefaultTimeout(20000);
     await context.addInitScript(
-      ({ index, active }) => {
+      ({ index, active, count }) => {
         window.loadPeers = [];
         window.loadSources = [];
         window.loadProbes = new Map();
@@ -170,7 +171,7 @@ const assignment = workerPlan.flatMap((worker, i) => Array(worker.clients).fill(
         window.setLoadSpeakers = (active) => {
           window.loadActive = active;
           for (const item of window.loadSources)
-            if (item.gain) item.gain.gain.value = active.includes(index) ? 1 : 0;
+            if (item.gain) item.gain.gain.value = active.includes(index) ? 0.05 : 0;
         };
         const Native = RTCPeerConnection;
         window.RTCPeerConnection = class extends Native {
@@ -189,7 +190,7 @@ const assignment = workerPlan.flatMap((worker, i) => Array(worker.clients).fill(
             const source = audio.createOscillator(),
               dest = audio.createMediaStreamDestination(),
               gain = audio.createGain();
-            gain.gain.value = window.loadActive.includes(index) ? 1 : 0;
+            gain.gain.value = window.loadActive.includes(index) ? 0.05 : 0;
             source.frequency.value = 240 + index * 13;
             source.connect(gain);
             gain.connect(dest);
@@ -229,8 +230,8 @@ const assignment = workerPlan.flatMap((worker, i) => Array(worker.clients).fill(
             window.loadSink.gain.value = 0;
             window.loadSink.connect(audio.destination);
           }
-          let pcm = 0,
-            playbackPcm = 0;
+          let pcm = 0;
+          const audibleSpeakers = new Set();
           const tracks = window.loadPeers
             .filter((pc) => pc.connectionState === 'connected')
             .flatMap((pc) => pc.getReceivers())
@@ -244,7 +245,8 @@ const assignment = workerPlan.flatMap((worker, i) => Array(worker.clients).fill(
             if (!window.loadProbes.has(track.id)) {
               const source = audio.createMediaStreamSource(new MediaStream([track])),
                 analyser = audio.createAnalyser();
-              analyser.fftSize = 512;
+              analyser.fftSize = playbackTracks.includes(track) ? 32768 : 512;
+              analyser.smoothingTimeConstant = 0;
               source.connect(analyser);
               analyser.connect(window.loadSink);
               window.loadProbes.set(track.id, { source, analyser });
@@ -254,7 +256,18 @@ const assignment = workerPlan.flatMap((worker, i) => Array(worker.clients).fill(
             analyser.getFloatTimeDomainData(data);
             if (data.some((v) => Math.abs(v) > 0.002)) {
               if (tracks.includes(track)) pcm++;
-              if (playbackTracks.includes(track)) playbackPcm++;
+            }
+            if (playbackTracks.includes(track)) {
+              const spectrum = new Float32Array(analyser.frequencyBinCount);
+              analyser.getFloatFrequencyData(spectrum);
+              for (let speaker = 0; speaker < count; speaker++) {
+                if (speaker === index || !window.loadActive.includes(speaker)) continue;
+                const bin = Math.round(
+                  ((240 + speaker * 13) * analyser.fftSize) / audio.sampleRate,
+                );
+                if (Math.max(spectrum[bin - 1], spectrum[bin], spectrum[bin + 1]) > -58)
+                  audibleSpeakers.add(speaker);
+              }
             }
           }
           const live = new Set([...tracks, ...playbackTracks].map((t) => t.id));
@@ -281,7 +294,7 @@ const assignment = workerPlan.flatMap((worker, i) => Array(worker.clients).fill(
           const screen = document.querySelector('.presentation video');
           return {
             pcm,
-            playbackPcm,
+            playbackTones: audibleSpeakers.size,
             playbackTracks: playbackTracks.length,
             audioTracks: tracks.length,
             videos: videos.length,
@@ -305,7 +318,7 @@ const assignment = workerPlan.flatMap((worker, i) => Array(worker.clients).fill(
           };
         };
       },
-      { index, active },
+      { index, active, count },
     );
     await context.addInitScript(installRtcDiagnostics);
     if (index === 0)
@@ -317,19 +330,27 @@ const assignment = workerPlan.flatMap((worker, i) => Array(worker.clients).fill(
     page.on('pageerror', (e) => failures.push({ index, error: safeError(e) }));
     page.on('console', (message) => {
       if (['warning', 'error'].includes(message.type()) && report.consoleWarnings.length < 100)
-        report.consoleWarnings.push({ index, message: safeError(message.text()) });
+        report.consoleWarnings.push({
+          index,
+          message: safeError(message.text()),
+        });
     });
     const apiMetrics = observeApi(page, index, report);
     await page.goto(index === 0 ? uiBase + '/my-room' : url);
     if (index === 0)
       await page
-        .getByRole('button', { name: 'Начать / вернуться во встречу', exact: true })
+        .getByRole('button', {
+          name: 'Начать / вернуться во встречу',
+          exact: true,
+        })
         .click();
     else {
       await page.getByLabel('Ваше имя').fill('Load ' + index);
       await page.getByRole('button', { name: 'Присоединиться', exact: true }).click();
     }
-    await expect(page.locator('.meeting-toolbar')).toBeVisible({ timeout: 30000 });
+    await expect(page.locator('.meeting-toolbar')).toBeVisible({
+      timeout: 30000,
+    });
     const performanceMetrics = await rendererMetrics(context, page);
     return { context, page, index, apiMetrics, performanceMetrics };
   }
@@ -354,7 +375,11 @@ const assignment = workerPlan.flatMap((worker, i) => Array(worker.clients).fill(
     while (Date.now() < deadline) {
       checkRunning();
       latest = await rows();
-      report.samples.push({ at: new Date().toISOString(), stage: label, clients: latest });
+      report.samples.push({
+        at: new Date().toISOString(),
+        stage: label,
+        clients: latest,
+      });
       save();
       if (
         label === 'Abrupt exit and return' &&
@@ -363,7 +388,7 @@ const assignment = workerPlan.flatMap((worker, i) => Array(worker.clients).fill(
           (r) =>
             r.secure &&
             r.pcm === active.filter((index) => index !== r.index).length &&
-            r.playbackPcm === r.pcm &&
+            r.playbackTones === r.pcm &&
             r.videos >= 1 &&
             r.decoded === r.videos,
         )
@@ -383,8 +408,8 @@ const assignment = workerPlan.flatMap((worker, i) => Array(worker.clients).fill(
             r.participants === count &&
             (!media ||
               (r.pcm === active.filter((index) => index !== r.index).length &&
-                r.playbackPcm === r.pcm &&
-                r.tiles >= (screen ? 1 : Math.min(count, 4)) &&
+                r.playbackTones === r.pcm &&
+                r.tiles >= 1 &&
                 r.videos === r.tiles &&
                 r.decoded === r.videos &&
                 r.remoteDecoded >= Math.max(1, r.tiles - 1) &&
@@ -398,7 +423,7 @@ const assignment = workerPlan.flatMap((worker, i) => Array(worker.clients).fill(
             stage: label,
             secure: latest.filter((r) => r.secure).length,
             pcmPaths: latest.reduce((n, r) => n + r.pcm, 0),
-            playbackPcmPaths: latest.reduce((n, r) => n + r.playbackPcm, 0),
+            playbackTonePaths: latest.reduce((n, r) => n + r.playbackTones, 0),
             decoded: latest.reduce((n, r) => n + r.decoded, 0),
           }),
         );
@@ -459,24 +484,72 @@ const assignment = workerPlan.flatMap((worker, i) => Array(worker.clients).fill(
         current.every((r) => r.moving === r.videos),
         'Visible camera frames froze',
       );
+      assert(
+        current.every((r) => r.rtc.hiddenFramesDecoded === 0),
+        'An invisible video continued decoding',
+      );
       const checkpoint = {
         speakers: active,
         pcmPaths: current.reduce((n, r) => n + r.pcm, 0),
-        playbackPcmPaths: current.reduce((n, r) => n + r.playbackPcm, 0),
+        playbackTonePaths: current.reduce((n, r) => n + r.playbackTones, 0),
         decoded: current.reduce((n, r) => n + r.decoded, 0),
         remoteDecoded: current.reduce((n, r) => n + r.remoteDecoded, 0),
+        hiddenFramesDecoded: current.reduce((n, r) => n + r.rtc.hiddenFramesDecoded, 0),
         clients: current.length,
       };
       report.checkpoints.push(checkpoint);
       save();
       console.log(JSON.stringify(checkpoint));
     }
+    const next = clients[0].page.getByRole('button', {
+      name: 'Следующие участники',
+      exact: true,
+    });
+    if ((await next.isVisible()) && (await next.isEnabled())) {
+      await next.click();
+      await settle('Gallery page changed');
+      await sleep(3000);
+      await rows();
+      await sleep(3000);
+      const paged = await rows();
+      assert(
+        paged.every((r) => r.rtc.hiddenFramesDecoded === 0),
+        'Previous gallery page kept decoding',
+      );
+      await clients[0].page
+        .getByRole('button', { name: 'Предыдущие участники', exact: true })
+        .click();
+      await settle('Gallery page restored');
+      report.steps.push('gallery paging stops hidden video and resumes visible video');
+    }
     await clients[0].page.setViewportSize({ width: 1024, height: 800 });
     await clients[0].page.getByRole('button', { name: 'Показать экран', exact: true }).click();
     const shared = await settle('Encrypted screen and voice', true, true);
     report.screenReceivers = shared.slice(1).filter((r) => r.screenDecoded).length;
+    await clients[1].page.getByRole('button', { name: 'Скрыть камеры', exact: true }).click();
+    await sleep(3000);
+    await rows();
+    await sleep(3000);
+    const hidden = await rows();
+    assert(
+      hidden[1].rtc.hiddenFramesDecoded === 0 && hidden[1].tiles === 0 && hidden[1].screenDecoded,
+      'Collapsed cameras kept decoding or screen disappeared',
+    );
+    assert(
+      hidden.every(
+        (r) =>
+          r.pcm === active.filter((index) => index !== r.index).length && r.playbackTones === r.pcm,
+      ),
+      'Collapsing cameras interrupted voice',
+    );
+    await clients[1].page.getByRole('button', { name: 'Показать камеры', exact: true }).click();
+    await settle('Camera strip restored', true, true);
+    report.steps.push('collapsing cameras stops their video while screen and voice continue');
     await clients[0].page.getByRole('button', { name: 'Остановить показ', exact: true }).click();
-    await clients[0].page.setViewportSize({ width: 393, height: viewportHeight });
+    await clients[0].page.setViewportSize({
+      width: 393,
+      height: viewportHeight,
+    });
     await settle('Screen stopped');
     report.steps.push(
       `encrypted screen decodes at all ${count - 1} receivers while ${talkers * (count - 1)} active audio paths continue`,

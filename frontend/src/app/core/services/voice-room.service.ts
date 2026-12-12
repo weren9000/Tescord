@@ -1,7 +1,11 @@
 import { mediaStreamForTrack } from '../../shared/livekit-media-stream';
+import { prepareAdaptiveVideo } from '../../shared/adaptive-video';
 import { CallReactions, publishCallReaction } from '../../shared/call-reactions';
 import { observeCall } from './call-telemetry';
-import { ParticipantAudioOutput } from '../../shared/participant-audio-output';
+import {
+  ConferenceAudioOutput,
+  ParticipantAudioOutput,
+} from '../../shared/participant-audio-output';
 import { authenticatedWebSocket } from './authenticated-websocket';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
@@ -277,6 +281,7 @@ export class VoiceRoomService {
   private activeSpeakerUserIds = new Set<string>();
   private readonly participantUserIds = new Map<string, string>();
   private readonly remoteAudioOutputs = new Map<string, RemoteAudioOutput>();
+  private audioMixer: ConferenceAudioOutput | null = null;
   private readonly remoteAudioTracks = new Map<string, Map<string, RemoteAudioTrack>>();
   private readonly remoteVideoTracks = new Map<string, RemoteVideoTrack>();
   private readonly remoteVideoStreamsByUserId = new Map<string, MediaStream>();
@@ -1022,6 +1027,7 @@ export class VoiceRoomService {
       this.settingsNotice.set(MICROPHONE_SILENCE_NOTICE);
     });
     this.attachRoomEvent(room, 'trackSubscribed', (track, publication, participant) => {
+      prepareAdaptiveVideo(track, publication);
       void this.handleTrackSubscribed(track, publication.source, participant.identity);
     });
     this.attachRoomEvent(room, 'trackPublished', (publication, participant) => {
@@ -1081,6 +1087,7 @@ export class VoiceRoomService {
       return;
     }
 
+    prepareAdaptiveVideo(publication.track, publication);
     void this.handleTrackSubscribed(publication.track, publication.source, participant.identity);
   }
 
@@ -1524,13 +1531,17 @@ export class VoiceRoomService {
   ): Promise<RemoteAudioOutput> {
     let remoteAudioOutput = this.remoteAudioOutputs.get(userId);
     if (!remoteAudioOutput) {
-      const audioElement = document.createElement('audio');
-      prepareInlineMediaElement(audioElement);
-      audioElement.style.display = 'none';
-      document.body.appendChild(audioElement);
+      if (!this.audioMixer) {
+        const element = document.createElement('audio');
+        prepareInlineMediaElement(element);
+        element.style.display = 'none';
+        document.body.appendChild(element);
+        this.audioMixer = new ConferenceAudioOutput(element);
+      }
+      const audioElement = this.audioMixer.element;
 
       remoteAudioOutput = {
-        playback: new ParticipantAudioOutput(audioElement),
+        playback: new ParticipantAudioOutput(audioElement, this.audioMixer),
         audioElement,
         inputStream: null,
       };
@@ -1570,8 +1581,10 @@ export class VoiceRoomService {
   }
 
   private async applyAudioOutputPreferences(): Promise<void> {
-    for (const remoteAudioOutput of this.remoteAudioOutputs.values()) {
-      await this.applyOutputDevice(remoteAudioOutput.audioElement).catch(() => undefined);
+    for (const element of new Set(
+      [...this.remoteAudioOutputs.values()].map((output) => output.audioElement),
+    )) {
+      await this.applyOutputDevice(element).catch(() => undefined);
     }
 
     this.applyAllRemoteVolumes();
@@ -1689,9 +1702,15 @@ export class VoiceRoomService {
     }
 
     remoteAudioOutput.playback?.dispose();
-    remoteAudioOutput.audioElement.srcObject = null;
-    remoteAudioOutput.audioElement.remove();
+    if (remoteAudioOutput.audioElement !== this.audioMixer?.element) {
+      remoteAudioOutput.audioElement.srcObject = null;
+      remoteAudioOutput.audioElement.remove();
+    }
     this.remoteAudioOutputs.delete(userId);
+    if (!this.remoteAudioOutputs.size) {
+      this.audioMixer?.dispose();
+      this.audioMixer = null;
+    }
     this.pendingPlaybackUnlock.delete(userId);
     if (!this.pendingPlaybackUnlock.size) {
       this.detachUserGestureUnlock();

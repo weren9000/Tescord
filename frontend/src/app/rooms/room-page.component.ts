@@ -4,6 +4,7 @@ import {
   ConferenceScreen,
 } from '../shared/conference-stage.component';
 import { mediaStreamForTrack } from '../shared/livekit-media-stream';
+import { prepareAdaptiveVideo } from '../shared/adaptive-video';
 import { CallReactions } from '../shared/call-reactions';
 import { CallReactionPickerComponent } from '../shared/call-reaction-picker.component';
 import {
@@ -27,7 +28,7 @@ import { ThemeControllerComponent } from '../workspace/theme-controller.componen
 import { AndroidCallOutputComponent } from '../workspace/android-call-output.component';
 import { TextFileViewerComponent, TextFileSource } from '../workspace/text-file-viewer.component';
 import { isTextFile } from '../shared/text-files';
-import { ParticipantAudioOutput } from '../shared/participant-audio-output';
+import { ConferenceAudioOutput, ParticipantAudioOutput } from '../shared/participant-audio-output';
 import { UiIconComponent } from '../workspace/ui-icon.component';
 import { AuthUser } from '../core/models/auth.models';
 import { CallEncryption, MediaCryptoGrant } from '../core/services/call-encryption';
@@ -179,6 +180,7 @@ export class RoomPageComponent implements OnInit, OnDestroy {
   private timer?: ReturnType<typeof setInterval>;
   private polling = false;
   private tick = 0;
+  private audioMixer: ConferenceAudioOutput | null = null;
   private readonly audio = new Map<
     string,
     {
@@ -535,14 +537,19 @@ export class RoomPageComponent implements OnInit, OnDestroy {
     this.room = room;
     this.callReactions.bind(room);
     await encryption?.attach(room);
-    room.on(RoomEvent.TrackSubscribed, (track, _publication, p) => {
+    room.on(RoomEvent.TrackSubscribed, (track, publication, p) => {
+      prepareAdaptiveVideo(track, publication);
       if (track.kind === Track.Kind.Audio) {
         this.removeAudio(track.sid!);
-        const element = new Audio();
-        element.autoplay = true;
-        element.style.display = 'none';
-        document.body.appendChild(element);
-        const playback = new ParticipantAudioOutput(element);
+        if (!this.audioMixer) {
+          const element = new Audio();
+          element.autoplay = true;
+          element.style.display = 'none';
+          document.body.appendChild(element);
+          this.audioMixer = new ConferenceAudioOutput(element);
+        }
+        const element = this.audioMixer.element;
+        const playback = new ParticipantAudioOutput(element, this.audioMixer);
         playback.setStream(new MediaStream([track.mediaStreamTrack]));
         this.audio.set(track.sid!, { element, participant: p.identity, track, playback });
         this.updateVolumes();
@@ -735,7 +742,7 @@ export class RoomPageComponent implements OnInit, OnDestroy {
   async chooseDevice(kind: MediaDeviceKind, id: string) {
     await this.run(async () => {
       if (kind === 'audiooutput') {
-        for (const { element } of this.audio.values()) {
+        for (const element of new Set([...this.audio.values()].map((item) => item.element))) {
           if (!('setSinkId' in element))
             throw new Error('Этот браузер не поддерживает выбор динамиков');
           await element.setSinkId(id);
@@ -776,8 +783,12 @@ export class RoomPageComponent implements OnInit, OnDestroy {
     const a = this.audio.get(id);
     if (a) {
       a.playback.dispose();
-      a.element.remove();
+      if (a.element !== this.audioMixer?.element) a.element.remove();
       this.audio.delete(id);
+      if (!this.audio.size) {
+        this.audioMixer?.dispose();
+        this.audioMixer = null;
+      }
     }
   }
   private async disconnectMedia() {
